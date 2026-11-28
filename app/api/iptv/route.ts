@@ -2,7 +2,6 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getSession } from '@/lib/auth';
 import { isSafePublicUrl } from '@/lib/security';
 import { getIPTVMirrorHosts } from '@/lib/iptv-mirrors';
-import zlib from 'zlib';
 
 // Permite execução estendida na Vercel (até 60s) para sincronização de grandes listas IPTV
 export const maxDuration = 60;
@@ -167,15 +166,12 @@ export async function GET(req: NextRequest) {
   }
 
   try {
-    // Comprime com Gzip para contornar o limite rígido de payload de 4.5MB da Vercel
-    // Listas de 15MB de filmes caem para apenas ~1.1MB comprimidas e o navegador descompacta automaticamente
-    const gzippedBuffer = zlib.gzipSync(Buffer.from(finalBody, 'utf-8'));
-
-    return new NextResponse(gzippedBuffer, {
+    // Retorna o JSON diretamente; o próprio Next.js (`compress: true`) cuida da compressão HTTP
+    // sem conflitar com o filtro de `Content-Encoding` introduzido no Next.js 16.4+.
+    return new NextResponse(finalBody, {
       status: 200,
       headers: {
-        'Content-Type': 'application/json',
-        'Content-Encoding': 'gzip',
+        'Content-Type': 'application/json; charset=utf-8',
         'Cache-Control': 'no-store, no-cache, must-revalidate',
         ...(resolvedCandidate
           ? {
