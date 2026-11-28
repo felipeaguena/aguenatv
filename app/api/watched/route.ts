@@ -103,7 +103,7 @@ export async function POST(req: NextRequest) {
                 category_name = coalesce(excluded.category_name, watched_items.category_name),
                 rating = coalesce(excluded.rating, watched_items.rating),
                 progress_seconds = excluded.progress_seconds,
-                is_completed = excluded.is_completed,
+                is_completed = MAX(watched_items.is_completed, excluded.is_completed),
                 watched_at = excluded.watched_at`,
         args: [
           watchedId,
@@ -159,6 +159,15 @@ export async function POST(req: NextRequest) {
 
   await runWithFileLock(WATCHED_FILE, async () => {
     const allWatched = await readJsonFileSafe<LocalWatchedRow[]>(WATCHED_FILE, []);
+    const existing = allWatched.find(
+      (w) =>
+        w.user_id === session.userId &&
+        String(w.stream_id) === String(streamId) &&
+        w.stream_type === streamType
+    );
+    if (existing?.is_completed) {
+      newWatched.is_completed = true;
+    }
     const filtered = allWatched.filter(
       (w) =>
         !(

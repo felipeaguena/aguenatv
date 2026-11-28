@@ -33,6 +33,7 @@ interface VideoPlayerProps {
   onEnded?: () => void;
   onVideoInfo?: (info: PlayerVideoInfo) => void;
   onProgress?: (progress: { currentTime: number; duration: number; immediate?: boolean }) => void;
+  onMarkWatched?: () => void;
   hasPrevEpisode?: boolean;
   onPrevEpisode?: () => void;
   prevEpisodeLabel?: string;
@@ -165,6 +166,7 @@ export default function VideoPlayer({
   onEnded,
   onVideoInfo,
   onProgress,
+  onMarkWatched,
   hasPrevEpisode = false,
   onPrevEpisode,
   prevEpisodeLabel = 'Capítulo Anterior',
@@ -195,6 +197,7 @@ export default function VideoPlayer({
   const isPlayingRef = useRef(true);
   const lastTouchTimestampRef = useRef(0);
   const lastDoubleActionTimeRef = useRef(0);
+  const lastFullscreenToggleRef = useRef(0);
 
   useEffect(() => {
     const updateCategory = () => {
@@ -250,6 +253,7 @@ export default function VideoPlayer({
   const onEndedRef = useRef(onEnded);
   const onVideoInfoRef = useRef(onVideoInfo);
   const onProgressRef = useRef(onProgress);
+  const onMarkWatchedRef = useRef(onMarkWatched);
   const onNextEpisodeRef = useRef(onNextEpisode);
   const hasNextEpisodeRef = useRef(hasNextEpisode);
   const onPrevEpisodeRef = useRef(onPrevEpisode);
@@ -283,6 +287,7 @@ export default function VideoPlayer({
     onEndedRef.current = onEnded;
     onVideoInfoRef.current = onVideoInfo;
     onProgressRef.current = onProgress;
+    onMarkWatchedRef.current = onMarkWatched;
     onNextEpisodeRef.current = onNextEpisode;
     hasNextEpisodeRef.current = hasNextEpisode;
     onPrevEpisodeRef.current = onPrevEpisode;
@@ -381,11 +386,28 @@ export default function VideoPlayer({
     }
   }, []);
 
+  const markCurrentAsCompleted = useCallback(() => {
+    if (streamTypeRef.current === 'live') return;
+    if (hasMarkedRef.current) return;
+    hasMarkedRef.current = true;
+    try {
+      localStorage.removeItem(`iptv_pos_${streamTypeRef.current}_${streamIdRef.current}`);
+    } catch {}
+    if (onMarkWatchedRef.current) {
+      onMarkWatchedRef.current();
+    } else if (markWatchedRef.current && streamIdRef.current) {
+      markWatchedRef.current(streamIdRef.current, streamTypeRef.current, titleRef.current, true, {
+        posterUrl: posterUrlRef.current,
+      });
+    }
+  }, []);
+
   const handleSkipOutro = useCallback((e?: React.MouseEvent) => {
     if (e) {
       e.stopPropagation();
       e.preventDefault();
     }
+    markCurrentAsCompleted();
     const art = artInstanceRef.current;
     if (hasNextEpisodeRef.current && onNextEpisodeRef.current) {
       setShowSkipOutro(false);
@@ -397,10 +419,17 @@ export default function VideoPlayer({
       setShowSkipOutro(false);
       showSkipOutroRef.current = false;
     }
-  }, []);
+  }, [markCurrentAsCompleted]);
 
   // Alterna tela cheia: suporta tanto desktop (fullscreen nativo e web) quanto mobile (fullscreenWeb imersivo)
-  const toggleFullscreen = useCallback((art: Artplayer) => {
+  const toggleFullscreen = useCallback((art: Artplayer, force = false) => {
+    const now = Date.now();
+    // Cooldown impede que eventos duplicados (ex: touchend + dblclick sintético no WebView Android) revertam o fullscreen
+    if (!force && now - lastFullscreenToggleRef.current < 500) {
+      return;
+    }
+    lastFullscreenToggleRef.current = now;
+
     const isCurrentlyFullscreen = Boolean(
       document.fullscreenElement ||
       (document as any).webkitFullscreenElement ||
@@ -464,7 +493,7 @@ export default function VideoPlayer({
       if (inFullscreen) {
         e.preventDefault();
         if (art && !art.isDestroy) {
-          toggleFullscreen(art);
+          toggleFullscreen(art, true);
         } else {
           isFullscreenRef.current = false;
           setFullscreenCutoutMode(false);
@@ -779,9 +808,10 @@ export default function VideoPlayer({
     if (hasNextEpisodeRef.current && onNextEpisodeRef.current && !hasAutoAdvancedRef.current) {
       hasAutoAdvancedRef.current = true;
       setNextEpisodeCountdown(null);
+      markCurrentAsCompleted();
       onNextEpisodeRef.current();
     }
-  }, []);
+  }, [markCurrentAsCompleted]);
 
   const hasStreamUrl = Boolean(streamUrl);
 
@@ -946,7 +976,10 @@ export default function VideoPlayer({
           index: 11,
           html: '<span class="art-icon" style="display:flex;align-items:center;justify-content:center;cursor:pointer;padding:0 3px;"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 4 15 12 5 20 5 4"></polygon><line x1="19" y1="5" x2="19" y2="19"></line></svg></span>',
           tooltip: nextEpisodeLabelRef.current || 'Próximo Capítulo',
-          click: () => onNextEpisodeRef.current?.(),
+          click: () => {
+            markCurrentAsCompleted();
+            onNextEpisodeRef.current?.();
+          },
           mounted: (el: HTMLElement) => {
             el.style.display = hasNextEpisodeRef.current && onNextEpisodeRef.current ? '' : 'none';
           },
@@ -1355,14 +1388,17 @@ export default function VideoPlayer({
       }
     };
 
-    // Duplo clique / duplo toque para avançar/retroceder ou alternar tela cheia (estilo YouTube)
+    // Duplo clique com mouse (Desktop) para avançar/retroceder ou alternar tela cheia (estilo YouTube)
+    // Em dispositivos touch/APK, o duplo toque é tratado exclusivamente em handleTouchEnd para evitar disparo duplo
     const handleDoubleAction = (e?: Event) => {
-      const now = Date.now();
-      if (now - lastDblClickTimestamp < 350) {
+      if (isTouchOrRecentTouch()) {
         return;
       }
-      lastDblClickTimestamp = now;
-      lastDoubleActionTimeRef.current = now;
+
+      const now = Date.now();
+      if (now - lastDblClickTimestamp < 500 || now - lastDoubleActionTimeRef.current < 500) {
+        return;
+      }
 
       if (e) {
         const target = (e.target || (e as any).srcElement) as HTMLElement | null;
@@ -1373,6 +1409,13 @@ export default function VideoPlayer({
         ) {
           return;
         }
+        e.stopPropagation();
+        try {
+          e.stopImmediatePropagation?.();
+        } catch {}
+
+        lastDblClickTimestamp = now;
+        lastDoubleActionTimeRef.current = now;
 
         const clientX = (e as MouseEvent).clientX ?? (e as TouchEvent)?.changedTouches?.[0]?.clientX;
         const rect = playerEl?.getBoundingClientRect();
@@ -1391,6 +1434,9 @@ export default function VideoPlayer({
             return;
           }
         }
+      } else {
+        lastDblClickTimestamp = now;
+        lastDoubleActionTimeRef.current = now;
       }
 
       // Se estava tocando antes do duplo clique e o Artplayer pausou no 1º clique, restaura playback
@@ -1459,8 +1505,15 @@ export default function VideoPlayer({
       }
     };
 
-    const handleTouchStart = () => {
+    let touchStartX = 0;
+    let touchStartY = 0;
+    const handleTouchStart = (e: TouchEvent) => {
       lastTouchTimestampRef.current = Date.now();
+      const touch = e.touches[0];
+      if (touch) {
+        touchStartX = touch.clientX;
+        touchStartY = touch.clientY;
+      }
     };
 
     let lastTouchTime = 0;
@@ -1468,8 +1521,18 @@ export default function VideoPlayer({
     let lastTouchY = 0;
     const handleTouchEnd = (e: TouchEvent) => {
       lastTouchTimestampRef.current = Date.now();
+      if (e.touches.length > 0 || e.changedTouches.length !== 1) {
+        lastTouchTime = 0;
+        return;
+      }
       const touch = e.changedTouches[0];
       if (!touch) return;
+
+      // Ignora gestos de arrasto/swipe para não confundi-los com toque duplo
+      if (Math.abs(touch.clientX - touchStartX) > 25 || Math.abs(touch.clientY - touchStartY) > 25) {
+        lastTouchTime = 0;
+        return;
+      }
 
       const target = (e.target || (e as any).srcElement) as HTMLElement | null;
       if (
@@ -1477,6 +1540,7 @@ export default function VideoPlayer({
           '.art-controls, .art-progress, .art-settings, .art-layers-setting, .art-contextmenu, button, input'
         )
       ) {
+        lastTouchTime = 0;
         return;
       }
 
@@ -1486,7 +1550,12 @@ export default function VideoPlayer({
 
       if (now - lastTouchTime < 320 && dx < 40 && dy < 40) {
         lastTouchTime = 0;
+        lastDblClickTimestamp = now;
         lastDoubleActionTimeRef.current = now;
+        // Impede que o WebView Android sintetize eventos fantasma de click/dblclick após o duplo toque
+        if (e.cancelable) {
+          e.preventDefault();
+        }
         const rect = playerEl?.getBoundingClientRect();
         if (rect) {
           const x = touch.clientX - rect.left;
@@ -1517,22 +1586,13 @@ export default function VideoPlayer({
       playerEl.addEventListener('touchstart', handleTouchStart, { passive: true });
       playerEl.addEventListener('mousemove', handleUserInteraction, { passive: true });
       playerEl.addEventListener('mousedown', handleMouseDown, { passive: true });
-      playerEl.addEventListener('touchend', handleTouchEnd, { passive: true });
+      playerEl.addEventListener('touchend', handleTouchEnd, { passive: false });
       playerEl.addEventListener('mouseenter', handleMouseEnter, { passive: true });
       playerEl.addEventListener('mouseleave', handleMouseLeave, { passive: true });
       playerEl.addEventListener('dblclick', handleDoubleAction, true);
     }
 
-    if (videoEl) {
-      videoEl.addEventListener('dblclick', handleDoubleAction, true);
-    }
-
     window.addEventListener('mousemove', handleWindowMouseMove, { passive: true });
-
-    // Registra listener nativo de duplo clique do Artplayer também
-    art.on('dblclick', () => {
-      handleDoubleAction();
-    });
 
     // Inicia temporizador de conforto
     resetInactivityTimer();
@@ -1685,9 +1745,11 @@ export default function VideoPlayer({
         lastReportedTimeRef.current = currentTime;
         lastDurationRef.current = duration;
         onProgressRef.current?.({ currentTime, duration, immediate: false });
-        if (currentTime > 60 && !hasMarkedRef.current) {
-          hasMarkedRef.current = true;
-          markWatchedRef.current?.(streamIdRef.current, streamTypeRef.current, titleRef.current, false);
+        // Marca automaticamente como assistido quando faltarem 2 minutos (<= 120s) para o final
+        const remainingSeconds = duration - currentTime;
+        const isNearEnd = duration > 120 ? remainingSeconds <= 120 : currentTime >= duration * 0.9;
+        if (isNearEnd && !hasMarkedRef.current) {
+          markCurrentAsCompleted();
         }
       }
 
@@ -1725,6 +1787,7 @@ export default function VideoPlayer({
         if (inOutro) {
           if (autoSkipOutroRef.current && !hasAutoSkippedOutroRef.current) {
             hasAutoSkippedOutroRef.current = true;
+            markCurrentAsCompleted();
             if (hasNextEpisodeRef.current && onNextEpisodeRef.current) {
               onNextEpisodeRef.current();
             } else {
@@ -1760,6 +1823,7 @@ export default function VideoPlayer({
           if (!hasAutoAdvancedRef.current) {
             hasAutoAdvancedRef.current = true;
             setNextEpisodeCountdown(null);
+            markCurrentAsCompleted();
             onNextEpisodeRef.current();
           }
         }
@@ -1788,14 +1852,7 @@ export default function VideoPlayer({
           immediate: true,
         });
       }
-      hasMarkedRef.current = true;
-      try {
-        localStorage.removeItem(`iptv_pos_${streamTypeRef.current}_${streamIdRef.current}`);
-      } catch (e) {}
-
-      if (markWatchedRef.current) {
-        markWatchedRef.current(streamIdRef.current, streamTypeRef.current, titleRef.current, true);
-      }
+      markCurrentAsCompleted();
       if (onEndedRef.current) onEndedRef.current();
 
       // Autoplay avançando para o próximo episódio
@@ -2124,9 +2181,6 @@ export default function VideoPlayer({
         playerEl.removeEventListener('mouseleave', handleMouseLeave);
         playerEl.removeEventListener('dblclick', handleDoubleAction, true);
       }
-      if (videoEl) {
-        videoEl.removeEventListener('dblclick', handleDoubleAction, true);
-      }
       window.removeEventListener('mousemove', handleWindowMouseMove);
 
       if (transitionTimeoutRef.current) {
@@ -2158,7 +2212,7 @@ export default function VideoPlayer({
         artInstanceRef.current = null;
       }
     };
-  }, [streamType, retryKey, hasStreamUrl, toggleFullscreen]);
+  }, [streamType, retryKey, hasStreamUrl, toggleFullscreen, markCurrentAsCompleted]);
 
   // 2. Efeito de Atualização da URL: quando o capítulo muda (autoplay/manual) ou URL local é resolvida,
   // atualiza o Artplayer suavemente SEM destruir a instância, mantendo 100% o fullscreen e a orientação.

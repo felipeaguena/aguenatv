@@ -469,10 +469,37 @@ export default function TvWatchView({ type, id }: TvWatchViewProps) {
     }
   };
 
+  const markCurrentItemWatched = useCallback(() => {
+    if (!item || streamType === 'live') return;
+    if (streamType === 'series' && activeEpisode) {
+      const epIdStr = String(activeEpisode.id);
+      if (!autoMarkedRef.current.has(epIdStr) && !isWatched(epIdStr, 'series')) {
+        autoMarkedRef.current.add(epIdStr);
+        markWatched(epIdStr, 'series', playerTitle, true, {
+          posterUrl: item.stream_icon,
+          categoryName: item.category_name,
+        });
+      }
+    } else if (streamType === 'movie') {
+      const mIdStr = String(item.stream_id || id);
+      if (!autoMarkedRef.current.has(mIdStr) && !isWatched(mIdStr, 'movie')) {
+        autoMarkedRef.current.add(mIdStr);
+        markWatched(mIdStr, 'movie', item.title || item.name, true, {
+          posterUrl: item.stream_icon,
+          categoryName: item.category_name,
+        });
+      }
+    }
+  }, [item, streamType, activeEpisode, isWatched, markWatched, playerTitle, id]);
+
   const handleNext = () => {
     if (isSeries && activeEpIdx >= 0 && activeEpIdx < currentSeasonEpisodes.length - 1) {
+      markCurrentItemWatched();
       handleSelectEpisode(currentSeasonEpisodes[activeEpIdx + 1]);
     } else if (!isSeries && relatedIdx >= 0 && relatedIdx < relatedItems.length - 1) {
+      if (isMovie) {
+        markCurrentItemWatched();
+      }
       const target = relatedItems[relatedIdx + 1];
       setCurrentStreamId(target.stream_id);
       router.replace(getTvWatchUrl(target.stream_type, target.stream_id));
@@ -519,31 +546,14 @@ export default function TvWatchView({ type, id }: TvWatchViewProps) {
         );
       }
 
+      // Marca automaticamente como assistido quando faltarem 2 minutos (<= 120s) para terminar
       const remaining = duration - currentTime;
-      const isNearEnd = duration > 60 ? remaining <= 60 : duration > 0 && currentTime >= duration * 0.9;
+      const isNearEnd = duration > 120 ? remaining <= 120 : duration > 0 && currentTime >= duration * 0.9;
       if (isNearEnd) {
-        if (streamType === 'series' && activeEpisode) {
-          const epIdStr = String(activeEpisode.id);
-          if (!autoMarkedRef.current.has(epIdStr) && !isWatched(epIdStr, 'series')) {
-            autoMarkedRef.current.add(epIdStr);
-            markWatched(epIdStr, 'series', playerTitle, true, {
-              posterUrl: item.stream_icon,
-              categoryName: item.category_name,
-            });
-          }
-        } else if (streamType === 'movie') {
-          const mIdStr = String(item.stream_id || id);
-          if (!autoMarkedRef.current.has(mIdStr) && !isWatched(mIdStr, 'movie')) {
-            autoMarkedRef.current.add(mIdStr);
-            markWatched(mIdStr, 'movie', item.title || item.name, true, {
-              posterUrl: item.stream_icon,
-              categoryName: item.category_name,
-            });
-          }
-        }
+        markCurrentItemWatched();
       }
     },
-    [item, streamType, activeEpisode, selectedSeason, seasonEpisodesMeta, enrichedMetadata, saveProgress, isWatched, markWatched, playerTitle, id]
+    [item, streamType, activeEpisode, selectedSeason, seasonEpisodesMeta, enrichedMetadata, saveProgress, markCurrentItemWatched]
   );
 
   const favorited = item ? isFavorite(item.stream_id, streamType) : false;
@@ -634,11 +644,19 @@ export default function TvWatchView({ type, id }: TvWatchViewProps) {
               data-tv-focus="button"
               onClick={() => {
                 if (isSeries && activeEpisode) {
-                  if (watched) removeWatched(String(activeEpisode.id), 'series');
-                  else markWatched(String(activeEpisode.id), 'series', playerTitle, true);
+                  if (watched) {
+                    autoMarkedRef.current.delete(String(activeEpisode.id));
+                    removeWatched(String(activeEpisode.id), 'series');
+                  } else {
+                    markWatched(String(activeEpisode.id), 'series', playerTitle, true);
+                  }
                 } else if (item) {
-                  if (watched) removeWatched(item.stream_id, streamType);
-                  else markWatched(item.stream_id, streamType, item.title || item.name, true);
+                  if (watched) {
+                    autoMarkedRef.current.delete(String(item.stream_id));
+                    removeWatched(item.stream_id, streamType);
+                  } else {
+                    markWatched(item.stream_id, streamType, item.title || item.name, true);
+                  }
                 }
               }}
               className={`p-2.5 rounded-xl border cursor-pointer ${
@@ -702,6 +720,7 @@ export default function TvWatchView({ type, id }: TvWatchViewProps) {
             initialTime={initialTime}
             skipTimes={skipTimes}
             onProgress={handlePlayerProgress}
+            onMarkWatched={markCurrentItemWatched}
             hasPrevEpisode={canGoPrev}
             onPrevEpisode={canGoPrev ? handlePrev : undefined}
             prevEpisodeLabel={isLive ? 'Canal Anterior' : isMovie ? 'Filme Anterior' : 'Capítulo Anterior'}

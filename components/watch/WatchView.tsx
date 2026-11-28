@@ -981,6 +981,52 @@ export default function WatchView({ type, id }: WatchViewProps) {
     currentStreamId,
   ]);
 
+  const markCurrentItemWatched = useCallback(() => {
+    if (!item || streamType === 'live') return;
+
+    if (streamType === 'series' && activeEpisode) {
+      const epIdStr = String(activeEpisode.id);
+      if (!autoMarkedEpisodesRef.current.has(epIdStr) && !isWatched(epIdStr, 'series')) {
+        autoMarkedEpisodesRef.current.add(epIdStr);
+        const epMeta = seasonEpisodesMeta[Number(activeEpisode.episode_num)];
+        const formattedEpName = formatEpisodeTitle(
+          activeEpisode.episode_num,
+          selectedSeason,
+          epMeta?.name || activeEpisode.title
+        );
+        const fullTitle = `${item.title || item.name || 'Série'} - ${formattedEpName}`;
+        markWatched(epIdStr, 'series', fullTitle, true, {
+          posterUrl:
+            epMeta?.thumbnailUrl ||
+            activeEpisode.info?.movie_image ||
+            activeEpisode.info?.cover_big ||
+            item.stream_icon,
+          categoryName: item.category_name,
+        });
+      }
+    } else if (streamType === 'movie') {
+      const movieIdStr = String(item.stream_id || id);
+      if (!autoMarkedEpisodesRef.current.has(movieIdStr) && !isWatched(movieIdStr, 'movie')) {
+        autoMarkedEpisodesRef.current.add(movieIdStr);
+        markWatched(movieIdStr, 'movie', item.title || item.name, true, {
+          posterUrl: enrichedMetadata?.posterUrl || item.stream_icon,
+          categoryName: item.category_name,
+          rating: item.rating,
+        });
+      }
+    }
+  }, [
+    item,
+    streamType,
+    activeEpisode,
+    selectedSeason,
+    enrichedMetadata,
+    seasonEpisodesMeta,
+    isWatched,
+    markWatched,
+    id,
+  ]);
+
   const handlePlayerProgress = useCallback(
     ({ currentTime, duration, immediate }: { currentTime: number; duration: number; immediate?: boolean }) => {
       if (!item || streamType === 'live') return;
@@ -1019,42 +1065,12 @@ export default function WatchView({ type, id }: WatchViewProps) {
         }, immediate);
       }
 
-      // Marca o capítulo como assistido assim que faltar 1 minuto (<= 60s) para terminar
+      // Marca o capítulo/filme como assistido automaticamente quando faltarem 2 minutos (<= 120s) para terminar
       const remainingSeconds = duration - currentTime;
-      const isNearEnd = duration > 60 ? remainingSeconds <= 60 : (duration > 0 && currentTime >= duration * 0.9);
+      const isNearEnd = duration > 120 ? remainingSeconds <= 120 : (duration > 0 && currentTime >= duration * 0.9);
 
       if (isNearEnd) {
-        if (streamType === 'series' && activeEpisode) {
-          const epIdStr = String(activeEpisode.id);
-          if (!autoMarkedEpisodesRef.current.has(epIdStr) && !isWatched(epIdStr, 'series')) {
-            autoMarkedEpisodesRef.current.add(epIdStr);
-            const epMeta = seasonEpisodesMeta[Number(activeEpisode.episode_num)];
-            const formattedEpName = formatEpisodeTitle(
-              activeEpisode.episode_num,
-              selectedSeason,
-              epMeta?.name || activeEpisode.title
-            );
-            const fullTitle = `${item.title || item.name || 'Série'} - ${formattedEpName}`;
-            markWatched(epIdStr, 'series', fullTitle, true, {
-              posterUrl:
-                epMeta?.thumbnailUrl ||
-                activeEpisode.info?.movie_image ||
-                activeEpisode.info?.cover_big ||
-                item.stream_icon,
-              categoryName: item.category_name,
-            });
-          }
-        } else if (streamType === 'movie') {
-          const movieIdStr = String(item.stream_id || id);
-          if (!autoMarkedEpisodesRef.current.has(movieIdStr) && !isWatched(movieIdStr, 'movie')) {
-            autoMarkedEpisodesRef.current.add(movieIdStr);
-            markWatched(movieIdStr, 'movie', item.title || item.name, true, {
-              posterUrl: enrichedMetadata?.posterUrl || item.stream_icon,
-              categoryName: item.category_name,
-              rating: item.rating,
-            });
-          }
-        }
+        markCurrentItemWatched();
       }
     },
     [
@@ -1064,11 +1080,8 @@ export default function WatchView({ type, id }: WatchViewProps) {
       selectedSeason,
       enrichedMetadata,
       currentEpMeta,
-      seasonEpisodesMeta,
       saveProgress,
-      isWatched,
-      markWatched,
-      id,
+      markCurrentItemWatched,
     ]
   );
 
@@ -1272,6 +1285,7 @@ export default function WatchView({ type, id }: WatchViewProps) {
 
   const handleNextChapter = useCallback(async () => {
     if (isSeries) {
+      markCurrentItemWatched();
       if (activeEpisodeIndex >= 0 && activeEpisodeIndex < allCurrentSeasonEpisodes.length - 1) {
         await handleSelectEpisode(allCurrentSeasonEpisodes[activeEpisodeIndex + 1], !isCurrentlyInFullscreen());
       } else if (currentSeasonIndex >= 0 && currentSeasonIndex < seasonList.length - 1) {
@@ -1290,10 +1304,13 @@ export default function WatchView({ type, id }: WatchViewProps) {
     if (filteredRelated.length > 1) {
       const idx = filteredRelated.findIndex((i) => String(i.stream_id) === String(currentStreamId));
       if (idx >= 0 && idx < filteredRelated.length - 1) {
+        if (isMovie) {
+          markCurrentItemWatched();
+        }
         handleSwitchStream(filteredRelated[idx + 1]);
       }
     }
-  }, [isSeries, activeEpisodeIndex, allCurrentSeasonEpisodes, handleSelectEpisode, currentSeasonIndex, seasonList, seriesInfo, isCurrentlyInFullscreen, filteredRelated, currentStreamId, handleSwitchStream]);
+  }, [isSeries, isMovie, markCurrentItemWatched, activeEpisodeIndex, allCurrentSeasonEpisodes, handleSelectEpisode, currentSeasonIndex, seasonList, seriesInfo, isCurrentlyInFullscreen, filteredRelated, currentStreamId, handleSwitchStream]);
 
   // Gerenciadores de download offline idênticos à página info (capítulos e títulos)
   const handleToggleEpisodeDownload = async (ep: SeriesEpisode, e: React.MouseEvent) => {
@@ -1510,9 +1527,11 @@ export default function WatchView({ type, id }: WatchViewProps) {
             onClick={() => {
               if (watched) {
                 if (isSeries && activeEpisode) {
+                  autoMarkedEpisodesRef.current.delete(String(activeEpisode.id));
                   removeWatched(String(activeEpisode.id), 'series');
                 } else {
                   const targetId = item?.stream_id || id;
+                  autoMarkedEpisodesRef.current.delete(String(targetId));
                   removeWatched(targetId, streamType);
                 }
               } else {
@@ -1592,6 +1611,7 @@ export default function WatchView({ type, id }: WatchViewProps) {
                 initialTime={initialTime}
                 skipTimes={skipTimes}
                 onProgress={handlePlayerProgress}
+                onMarkWatched={markCurrentItemWatched}
                 onVideoInfo={handlePlayerVideoInfo}
                 hasPrevEpisode={canGoPrev}
                 onPrevEpisode={canGoPrev ? handlePrevChapter : undefined}

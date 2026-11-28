@@ -498,7 +498,11 @@ function OfflineWatchContent() {
                 <VideoPlayer
                   streamUrl={playableUrl}
                   title={playerDisplayTitle}
-                  streamId={isSeries && activeEpisode.id ? String(activeEpisode.id) : String(activeEpisode.stream_id)}
+                  streamId={
+                    isSeries
+                      ? String(activeEpisode.episode_id || activeEpisode.id || activeEpisode.stream_id)
+                      : String(activeEpisode.stream_id)
+                  }
                   streamType={activeEpisode.stream_type}
                   posterUrl={activeEpisode.poster_url || selectedGroup.poster_url}
                   autoPlay={true}
