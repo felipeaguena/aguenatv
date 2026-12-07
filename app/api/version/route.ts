@@ -33,9 +33,16 @@ export async function GET() {
       if (data.tag_name) {
         latestVersion = data.tag_name.replace(/^v/, '');
       }
-      const apkAsset = data.assets?.find((a: { name?: string; browser_download_url?: string }) =>
-        a.name?.endsWith('.apk')
+      const apkAssets = (data.assets || []).filter(
+        (a: { name?: string; browser_download_url?: string }) => a.name?.endsWith('.apk')
       );
+      const apkAsset =
+        apkAssets.find((a: { name?: string }) => a.name === 'AGUENATV-release.apk') ||
+        apkAssets.find(
+          (a: { name?: string }) => a.name?.includes('release') && a.name?.includes('mobile')
+        ) ||
+        apkAssets.find((a: { name?: string }) => a.name?.includes('release')) ||
+        apkAssets[0];
       if (apkAsset?.browser_download_url) {
         apkDownloadUrl = apkAsset.browser_download_url;
       } else if (data.html_url) {

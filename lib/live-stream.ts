@@ -1,7 +1,8 @@
 /**
  * Utilitários centralizados para reprodução de canais ao vivo (HLS) com:
- * - Proxy nativo on-device no APK Android (/_native_live_proxy_) usando o próprio IP do aparelho
- * - Proxy streaming same-origin (/api/iptv/live) na Web e em APKs antigos via OTA (sem CORS / Mixed Content)
+ * - Proxy streaming same-origin (/api/iptv/live) unificado para Web, APK Mobile e APK TV/Tablet:
+ *   garante IP único, controle global de 1 conexão ativa entre aparelhos/abas e bypass de Service Worker (/api/)
+ * - Fallback opcional para proxy nativo on-device no APK (/_native_live_proxy_) caso o servidor sofra bloqueio WAF
  * - Controle estrito de sessão única (sid) para encerrar conexões antigas ao trocar de canal ou sair
  */
 
@@ -55,11 +56,19 @@ export function extractRawUrlFromLiveProxy(url: string): string {
   }
 }
 
-export function buildLiveProxyUrl(rawStreamUrl: string, sid: string): string {
+export function buildLiveProxyUrl(
+  rawStreamUrl: string,
+  sid: string,
+  options: { preferNative?: boolean } = {}
+): string {
   const cleanRaw = extractRawUrlFromLiveProxy(rawStreamUrl);
   if (!cleanRaw) return '';
 
-  if (hasNativeLiveProxy()) {
+  // Por padrão usa o proxy unificado /api/iptv/live tanto na Web quanto nos APKs:
+  // - Ignorado pelo Service Worker (/api/) em todas as versões
+  // - Mantém 1 único IP e controle global de 1 conexão ativa entre Desktop, Mobile APK e TV APK
+  // - O proxy nativo on-device (/_native_live_proxy_) fica como fallback apenas se houver bloqueio WAF
+  if (options.preferNative && hasNativeLiveProxy()) {
     return `${NATIVE_LIVE_PROXY_PATH}?u=${encodeURIComponent(cleanRaw)}&sid=${encodeURIComponent(sid)}`;
   }
 
@@ -78,7 +87,6 @@ export function stopLiveSession(sid?: string | null, useBeacon = false): void {
     try {
       getAndroidBridge()?.stopLiveProxy?.(cleanSid);
     } catch {}
-    return;
   }
 
   const stopUrl = cleanSid

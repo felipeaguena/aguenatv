@@ -1187,6 +1187,35 @@ export default function VideoPlayer({
               liveSyncDurationCount: 3,
               liveMaxLatencyDurationCount: 10,
               liveDurationInfinity: true,
+              // Correção crítica para APK Android (CapacitorHttp):
+              // O hls.js converte "/api/iptv/live?..." para "http://163.176.207.140/api/iptv/live?..." antes de xhr.open().
+              // No Capacitor 8, o patch de XMLHttpRequest intercepta qualquer URL que comece com "http:" (mesmo same-origin!)
+              // e encapsula em /_capacitor_http_interceptor_ (que quebra cookies, responseURL e rotas locais).
+              // Abrindo o XHR com o caminho RELATIVO ("/api/iptv/live?..."), o CapacitorHttp devolve o XHR nativo da WebView.
+              xhrSetup: (xhr: XMLHttpRequest, reqUrl: string) => {
+                if (typeof window === 'undefined') return;
+                try {
+                  const parsed = new URL(reqUrl, window.location.origin);
+                  if (parsed.origin === window.location.origin) {
+                    const relativeTarget = `${parsed.pathname}${parsed.search}`;
+                    const capWebXhr = (
+                      window as unknown as {
+                        CapacitorWebXMLHttpRequest?: {
+                          open?: (method: string, url: string, async?: boolean) => void;
+                        };
+                      }
+                    ).CapacitorWebXMLHttpRequest;
+                    if (capWebXhr && typeof capWebXhr.open === 'function') {
+                      (xhr as unknown as { _method?: string; _url?: string })._method = 'GET';
+                      (xhr as unknown as { _method?: string; _url?: string })._url = relativeTarget;
+                      capWebXhr.open.call(xhr, 'GET', relativeTarget, true);
+                    } else {
+                      xhr.open('GET', relativeTarget, true);
+                    }
+                    xhr.withCredentials = true;
+                  }
+                } catch {}
+              },
               manifestLoadPolicy: {
                 default: {
                   maxTimeToFirstByteMs: 18000,
@@ -1437,19 +1466,31 @@ export default function VideoPlayer({
 
               switch (errData.type) {
                 case Hls.ErrorTypes.NETWORK_ERROR: {
-                  // 1. Bloqueio Cloudflare WAF no proxy (nenhuma conexão Xtream foi aberta): tenta outro espelho ou fallback direto
+                  // 1. Bloqueio Cloudflare WAF no proxy (nenhuma conexão Xtream foi aberta): tenta outro espelho, proxy nativo (APK) ou fallback direto
                   if (proxyError === 'cloudflare_blocked') {
                     destroyHlsInstance(player);
                     if (tryFallbackStreamRef.current?.(rawFailedUrl)) break;
-                    if (!directFallbackTriedRef.current && !hasNativeLiveProxy() && isLiveProxyUrl(url)) {
+                    if (!directFallbackTriedRef.current && isLiveProxyUrl(url)) {
                       directFallbackTriedRef.current = true;
+                      if (hasNativeLiveProxy() && !url.includes('/_native_live_proxy_')) {
+                        const nativeSid = createLiveSessionId();
+                        liveSessionIdRef.current = nativeSid;
+                        const nativeUrl = buildLiveProxyUrl(originalStreamUrlRef.current, nativeSid, {
+                          preferNative: true,
+                        });
+                        if (nativeUrl && player.video && (player.option as any).customType?.m3u8) {
+                          player.option.url = nativeUrl;
+                          (player.option as any).customType.m3u8(player.video, nativeUrl, player);
+                          break;
+                        }
+                      }
                       reloadOrSwitchUrlRef.current?.(originalStreamUrlRef.current, true, true);
                       break;
                     }
                     setIsTransitioning(false);
                     setIsPlaying(false);
                     isPlayingRef.current = false;
-                    setError('O provedor IPTV bloqueou o acesso via proxy (Cloudflare WAF). Tente novamente ou utilize o aplicativo Android.');
+                    setError('O provedor IPTV bloqueou o acesso via proxy (Cloudflare WAF). Tente novamente em instantes.');
                     break;
                   }
 

@@ -5,7 +5,7 @@ export async function GET() {
     {
       status: 'ok',
       app: 'AGUENATV',
-      version: '0.1.0',
+      version: '0.3.2',
       timestamp: new Date().toISOString(),
     },
     {
