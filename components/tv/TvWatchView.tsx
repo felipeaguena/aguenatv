@@ -42,6 +42,7 @@ import { useFavorites } from '@/hooks/useFavorites';
 import { useWatched } from '@/hooks/useWatched';
 import { useContinueWatching } from '@/hooks/useContinueWatching';
 import { useOfflineDownloads } from '@/hooks/useOfflineDownloads';
+import { usePlayer } from '@/context/PlayerContext';
 import { getPlayableOfflineUrlSync } from '@/lib/download-manager';
 import VideoPlayer from '@/components/player/VideoPlayer';
 import ImageWithFallback from '@/components/ui/ImageWithFallback';
@@ -63,6 +64,12 @@ export default function TvWatchView({ type, id }: TvWatchViewProps) {
   const { isWatched, markWatched, removeWatched } = useWatched();
   const { saveProgress } = useContinueWatching({ subscribe: false });
   const { getDownload } = useOfflineDownloads();
+  const { close: closeFloatingPlayer } = usePlayer();
+
+  // Fecha qualquer FloatingPlayer aberto para garantir apenas 1 conexão IPTV ativa
+  useEffect(() => {
+    closeFloatingPlayer();
+  }, [closeFloatingPlayer]);
 
   const [item, setItem] = useState<BaseStreamItem | null>(null);
   const [config, setConfig] = useState<IPTVAccount | null>(null);
@@ -70,7 +77,13 @@ export default function TvWatchView({ type, id }: TvWatchViewProps) {
   const [resolvedHost, setResolvedHost] = useState<string | null>(null);
   const [relatedItems, setRelatedItems] = useState<BaseStreamItem[]>([]);
   const [currentStreamId, setCurrentStreamId] = useState(id);
+  const [prevRouteId, setPrevRouteId] = useState(id);
   const [loading, setLoading] = useState(true);
+
+  if (prevRouteId !== id) {
+    setPrevRouteId(id);
+    setCurrentStreamId(id);
+  }
 
   const [seriesInfo, setSeriesInfo] = useState<SeriesInfoResponse | null>(null);
   const [loadingSeries, setLoadingSeries] = useState(false);
@@ -123,13 +136,13 @@ export default function TvWatchView({ type, id }: TvWatchViewProps) {
         if (targetType === 'live') {
           router.push('/tv/live');
         } else {
-          router.push(getTvInfoUrl(targetType, id));
+          router.push(getTvInfoUrl(targetType, currentStreamId));
         }
       }
     };
     window.addEventListener('aguenatv:tv-back', onBack);
     return () => window.removeEventListener('aguenatv:tv-back', onBack);
-  }, [isDrawerOpen, router, type, id]);
+  }, [isDrawerOpen, router, type, currentStreamId]);
 
   // Carrega dados do stream + config
   useEffect(() => {
@@ -459,13 +472,28 @@ export default function TvWatchView({ type, id }: TvWatchViewProps) {
     }
   };
 
+  const handleSwitchStream = useCallback(
+    (target: BaseStreamItem) => {
+      const nextId = String(target.stream_id);
+      if (target.stream_type === streamType) {
+        setItem(target);
+        setCurrentStreamId(nextId);
+        if (typeof window !== 'undefined') {
+          window.history.replaceState(null, '', getTvWatchUrl(target.stream_type, nextId));
+        }
+        return;
+      }
+      setCurrentStreamId(nextId);
+      router.replace(getTvWatchUrl(target.stream_type, nextId));
+    },
+    [router, streamType]
+  );
+
   const handlePrev = () => {
     if (isSeries && activeEpIdx > 0) {
       handleSelectEpisode(currentSeasonEpisodes[activeEpIdx - 1]);
     } else if (!isSeries && relatedIdx > 0) {
-      const target = relatedItems[relatedIdx - 1];
-      setCurrentStreamId(target.stream_id);
-      router.replace(getTvWatchUrl(target.stream_type, target.stream_id));
+      handleSwitchStream(relatedItems[relatedIdx - 1]);
     }
   };
 
@@ -500,9 +528,7 @@ export default function TvWatchView({ type, id }: TvWatchViewProps) {
       if (isMovie) {
         markCurrentItemWatched();
       }
-      const target = relatedItems[relatedIdx + 1];
-      setCurrentStreamId(target.stream_id);
-      router.replace(getTvWatchUrl(target.stream_type, target.stream_id));
+      handleSwitchStream(relatedItems[relatedIdx + 1]);
     }
   };
 
@@ -592,7 +618,7 @@ export default function TvWatchView({ type, id }: TvWatchViewProps) {
             tabIndex={0}
             data-tv-focusable="true"
             data-tv-focus="button"
-            onClick={() => (isLive ? router.push('/tv/live') : router.push(getTvInfoUrl(streamType, id)))}
+            onClick={() => (isLive ? router.push('/tv/live') : router.push(getTvInfoUrl(streamType, currentStreamId)))}
             className="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 text-xs font-bold text-white flex items-center gap-1.5 cursor-pointer shrink-0"
           >
             <ArrowLeft className="w-4 h-4" />
@@ -836,8 +862,7 @@ export default function TvWatchView({ type, id }: TvWatchViewProps) {
                       data-tv-focus="pill"
                       onClick={() => {
                         setIsDrawerOpen(false);
-                        setCurrentStreamId(rel.stream_id);
-                        router.replace(getTvWatchUrl(rel.stream_type, rel.stream_id));
+                        handleSwitchStream(rel);
                       }}
                       className={`w-full p-2.5 rounded-2xl border flex items-center gap-3 text-left cursor-pointer transition ${
                         isCurrent

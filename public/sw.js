@@ -1,5 +1,5 @@
 // AGUENATV Service Worker para Suporte Completo Offline e Modo Avião
-const CACHE_NAME = 'aguenatv-v4';
+const CACHE_NAME = 'aguenatv-v5';
 
 // Recursos estáticos essenciais pré-cacheados (páginas HTML dinâmicas do Next.js são cacheadas em Network-First sob demanda)
 const PRECACHE_URLS = [
@@ -55,6 +55,10 @@ self.addEventListener('fetch', (event) => {
     url.protocol === 'chrome-extension:' ||
     url.pathname.includes('/_local_video_') ||
     url.pathname.includes('/_capacitor_file_') ||
+    url.pathname.startsWith('/_capacitor_http_interceptor_') ||
+    url.pathname.startsWith('/_capacitor_https_interceptor_') ||
+    url.pathname.startsWith('/_native_live_proxy_') ||
+    url.pathname.startsWith('/_local_live_proxy_') ||
     url.pathname.includes('/videos/offline_') ||
     url.pathname.endsWith('.mp4') ||
     url.pathname.endsWith('.mkv') ||

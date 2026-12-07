@@ -34,12 +34,12 @@ import {
 } from '@/lib/db-local';
 import { IPTVPlaylist, BaseStreamItem, SessionUser } from '@/lib/types';
 import { initSearchIndex } from '@/lib/search-index';
-import { fetchIPTVApi } from '@/lib/iptv-client';
+import { fetchIPTVApi, resolveWorkingStreamHost } from '@/lib/iptv-client';
 import UpdateAlertModal from '@/components/ui/UpdateAlertModal';
 
 export default function SettingsPage() {
   const [currentUser, setCurrentUser] = useState<SessionUser | null>(null);
-  const [installedVersion, setInstalledVersion] = useState<string>('0.2.5');
+  const [installedVersion, setInstalledVersion] = useState<string>('0.3.2');
 
   useEffect(() => {
     if (typeof window !== 'undefined') {
@@ -310,6 +310,9 @@ export default function SettingsPage() {
       const fetchEndpoint = async (action: string) => {
         return fetchIPTVApi(targetList, { action });
       };
+
+      // Resolve o host operacional uma única vez antes das consultas paralelas
+      await resolveWorkingStreamHost(targetList);
 
       // 1. Busca Categorias
       setSyncProgress('Carregando categorias...');

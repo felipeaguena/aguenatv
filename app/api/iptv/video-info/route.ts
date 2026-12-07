@@ -43,10 +43,21 @@ export async function GET(req: NextRequest) {
     });
   }
 
-  const isM3u8 = streamUrl.toLowerCase().includes('.m3u8');
+  const lowerUrl = streamUrl.toLowerCase();
+  const isM3u8 = lowerUrl.includes('.m3u8') || lowerUrl.includes('/live/');
   const stats: VideoStreamStats = {
     isLive: isM3u8,
   };
+
+  // Proteção crítica para contas de 1 tela: NUNCA abre requisição HTTP do servidor para streams ao vivo (.m3u8 / /live/),
+  // pois uma segunda conexão simultânea a partir do IP do servidor derruba o canal do usuário.
+  if (isM3u8) {
+    stats.codec = 'H.264 / AAC';
+    stats.sizeFormatted = 'Fluxo Contínuo';
+    return NextResponse.json(stats, {
+      headers: { 'Cache-Control': 'no-store' },
+    });
+  }
 
   const headers = {
     'User-Agent': 'IPTVSmarters/1.0',
@@ -54,64 +65,12 @@ export async function GET(req: NextRequest) {
   };
 
   try {
-    if (isM3u8) {
-      // Para streams HLS (.m3u8), lê as primeiras linhas da playlist master para extrair bitrate e codecs
-      const res = await fetch(streamUrl, {
-        headers,
-        signal: AbortSignal.timeout(4000),
-      });
+    // Para arquivos de vídeo VOD (MP4, MKV)
+    let contentLength = 0;
 
-      if (res.ok) {
-        const text = await res.text();
-
-        // Resolução: RESOLUTION=1920x1080
-        const resMatch = text.match(/RESOLUTION=(\d+x\d+)/i);
-        if (resMatch) {
-          stats.dimensions = resMatch[1];
-        }
-
-        // Codecs: CODECS="avc1.640028,mp4a.40.2"
-        const codecMatch = text.match(/CODECS="([^"]+)"/i);
-        if (codecMatch) {
-          const rawCodecs = codecMatch[1].toLowerCase();
-          const parts: string[] = [];
-          if (rawCodecs.includes('avc') || rawCodecs.includes('h264')) {
-            parts.push('H.264');
-          } else if (rawCodecs.includes('hvc') || rawCodecs.includes('hev') || rawCodecs.includes('h265')) {
-            parts.push('H.265 (HEVC)');
-          } else if (rawCodecs.includes('av01')) {
-            parts.push('AV1');
-          }
-
-          if (rawCodecs.includes('mp4a') || rawCodecs.includes('aac')) {
-            parts.push('AAC');
-          } else if (rawCodecs.includes('ac-3') || rawCodecs.includes('ac3')) {
-            parts.push('AC3');
-          } else if (rawCodecs.includes('ec-3') || rawCodecs.includes('eac3')) {
-            parts.push('E-AC3');
-          }
-
-          stats.codec = parts.length > 0 ? parts.join(' / ') : codecMatch[1];
-        } else {
-          stats.codec = 'H.264 / AAC';
-        }
-
-        // Bitrate: BANDWIDTH=4500000
-        const bwMatch = text.match(/BANDWIDTH=(\d+)/i);
-        if (bwMatch) {
-          const bps = Number(bwMatch[1]);
-          stats.bitrate = `${(bps / 1000000).toFixed(1)} Mbps`;
-        }
-
-        stats.sizeFormatted = stats.bitrate ? `${stats.bitrate} (Ao Vivo)` : 'Fluxo Contínuo';
-      }
-    } else {
-      // Para arquivos de vídeo VOD (MP4, MKV)
-      let contentLength = 0;
-
-      // 1. Tenta HEAD request leve
-      let originUnavailable = false;
-      try {
+    // 1. Tenta HEAD request leve
+    let originUnavailable = false;
+    try {
         const headRes = await fetch(streamUrl, {
           method: 'HEAD',
           headers,
@@ -170,7 +129,6 @@ export async function GET(req: NextRequest) {
 
       // Codec padrão de arquivos VOD de IPTV
       stats.codec = 'H.264 (AVC) / AAC';
-    }
 
     statsCache.set(streamUrl, { stats, timestamp: Date.now() });
     return NextResponse.json(stats, {

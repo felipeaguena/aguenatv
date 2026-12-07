@@ -160,7 +160,8 @@ export async function fetchIPTVApi<T = any>(
             try {
               const parsed = JSON.parse(text);
               const advertisedHost = extractStreamHostFromServerInfo(parsed?.server_info);
-              setCachedWorkingHost(account.server_url, advertisedHost || directHost);
+              // Prioriza sempre o directHost que respondeu com sucesso (evita que server_info mal configurado com porta/IP inválido sequestre o streaming)
+              setCachedWorkingHost(account.server_url, directHost || advertisedHost || account.server_url);
               return parsed as T;
             } catch {
               // Continua para o proxy se não for JSON válido

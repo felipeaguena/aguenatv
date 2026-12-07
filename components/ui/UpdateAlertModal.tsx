@@ -6,7 +6,7 @@ import { App } from '@capacitor/app';
 import { AppVersionInfo } from '@/app/api/version/route';
 import { BackgroundDownload } from '@/lib/download-manager';
 
-const FALLBACK_VERSION = '0.3.1';
+const FALLBACK_VERSION = '0.3.2';
 
 interface UpdateAlertModalProps {
   manualCheck?: boolean;
@@ -118,7 +118,7 @@ export default function UpdateAlertModal({
     checkVersion(manualCheck);
   }, [manualCheck]);
 
-  const cleanLatest = versionInfo?.latestVersion?.replace(/^v/i, '') || '0.2.5';
+  const cleanLatest = versionInfo?.latestVersion?.replace(/^v/i, '') || FALLBACK_VERSION;
   const directApkUrl =
     versionInfo?.apkDownloadUrl && versionInfo.apkDownloadUrl.endsWith('.apk')
       ? versionInfo.apkDownloadUrl

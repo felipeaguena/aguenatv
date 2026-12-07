@@ -10,6 +10,71 @@ import { ScreenOrientation } from '@capacitor/screen-orientation';
 import { StatusBar } from '@capacitor/status-bar';
 import { useWatched } from '@/hooks/useWatched';
 import { StreamType, SkipTimesData } from '@/lib/types';
+import {
+  buildLiveProxyUrl,
+  createLiveSessionId,
+  extractRawUrlFromLiveProxy,
+  hasNativeLiveProxy,
+  isLiveProxyUrl,
+  stopLiveSession,
+} from '@/lib/live-stream';
+
+function isLocalOfflineUrl(url: string): boolean {
+  return (
+    url.includes('_local_video_') ||
+    url.includes('127.0.0.1') ||
+    url.includes('/videos/offline_') ||
+    url.includes('_capacitor_file_') ||
+    url.startsWith('file://')
+  );
+}
+
+function isHlsStreamUrl(url: string, streamType: StreamType): boolean {
+  if (streamType === 'live') return true;
+  if (isLiveProxyUrl(url)) return true;
+  return url.toLowerCase().includes('.m3u8');
+}
+
+function destroyHlsInstance(art: Artplayer | null | undefined): void {
+  if (!art) return;
+  const existing = (art as any).hls as Hls | null | undefined;
+  if (existing) {
+    (art as any).hls = null;
+    try {
+      existing.stopLoad();
+    } catch {}
+    try {
+      existing.detachMedia();
+    } catch {}
+    try {
+      existing.destroy();
+    } catch {}
+  }
+}
+
+const shouldRetryHlsHttp = (
+  _retryConfig: unknown,
+  _retryCount: number,
+  _isTimeout: boolean,
+  loaderResponse: { code?: number } | undefined,
+  retry: boolean
+): boolean => {
+  const code = loaderResponse?.code ?? 0;
+  // Nunca dispara novas requisições em rajada em caso de recusa de conta, limite de telas, 404 ou cancelamento
+  if (
+    code === 401 ||
+    code === 403 ||
+    code === 404 ||
+    code === 409 ||
+    code === 410 ||
+    code === 429 ||
+    code === 499 ||
+    code === 509
+  ) {
+    return false;
+  }
+  return retry;
+};
 
 export interface PlayerVideoInfo {
   duration?: number;
@@ -217,6 +282,15 @@ export default function VideoPlayer({
   const triedExtensionsRef = useRef<Set<string>>(new Set());
   const triedUrlsRef = useRef<Set<string>>(new Set());
   const retryCountRef = useRef(0);
+  const authRetryCountRef = useRef(0);
+  const directFallbackTriedRef = useRef(false);
+  const liveSessionIdRef = useRef<string | null>(null);
+  const liveRetryTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const liveSwitchDebounceRef = useRef<NodeJS.Timeout | null>(null);
+  const hlsLoadGenRef = useRef(0);
+  const reloadOrSwitchUrlRef = useRef<
+    ((nextUrl: string, forceSameUrlReload?: boolean, useDirectOverride?: boolean) => void) | null
+  >(null);
   const tryFallbackStreamRef = useRef<((failedUrl: string) => boolean) | null>(null);
   const showControlsRef = useRef<() => void>(() => {});
   const resetInactivityTimerRef = useRef<(delay?: number) => void>(() => {});
@@ -562,7 +636,7 @@ export default function VideoPlayer({
       } catch {}
     };
 
-    const handleGoBackground = () => {
+    const handleGoBackground = (isNativeAppBg = false) => {
       const art = artInstanceRef.current;
       const video = art?.video;
       if (!art || art.isDestroy || !video) return;
@@ -574,6 +648,20 @@ export default function VideoPlayer({
         clearTimeout(watchdogTimer);
         watchdogTimer = null;
       }
+
+      // Em TV ao Vivo no app nativo (APK), encerra a conexão HLS ao ir para segundo plano para liberar o slot de 1 tela
+      if (isNativeAppBg && streamTypeRef.current === 'live') {
+        destroyHlsInstance(art);
+        if (liveSessionIdRef.current) {
+          stopLiveSession(liveSessionIdRef.current);
+          liveSessionIdRef.current = null;
+        }
+        try {
+          video.pause();
+        } catch {}
+        return;
+      }
+
       if (wasPlayingBeforeBg) {
         try {
           video.pause();
@@ -581,10 +669,20 @@ export default function VideoPlayer({
       }
     };
 
-    const handleReturnForeground = () => {
+    const handleReturnForeground = (isNativeAppFg = false) => {
       const art = artInstanceRef.current;
       const video = art?.video;
       if (!art || art.isDestroy || !video || !wentBgAt) return;
+
+      // Ao voltar ao app nativo assistindo TV ao Vivo, reconecta na borda ao vivo com nova sessão
+      if (isNativeAppFg && streamTypeRef.current === 'live') {
+        wentBgAt = 0;
+        const resumeRawUrl = targetStreamUrlRef.current || originalStreamUrlRef.current || streamUrl;
+        if (wasPlayingBeforeBg && resumeRawUrl) {
+          reloadOrSwitchUrlRef.current?.(resumeRawUrl, true);
+        }
+        return;
+      }
 
       const currentUrl = video.currentSrc || video.src || art.url || '';
       if (!isLocalSource(currentUrl)) return;
@@ -641,9 +739,9 @@ export default function VideoPlayer({
 
     const onVisibilityChange = () => {
       if (document.hidden) {
-        handleGoBackground();
+        handleGoBackground(false);
       } else {
-        handleReturnForeground();
+        handleReturnForeground(false);
       }
     };
 
@@ -660,9 +758,9 @@ export default function VideoPlayer({
           if (isDisposed) return;
           App.addListener('appStateChange', ({ isActive }) => {
             if (isActive) {
-              handleReturnForeground();
+              handleReturnForeground(true);
             } else {
-              handleGoBackground();
+              handleGoBackground(true);
             }
           })
             .then((handler) => {
@@ -819,15 +917,22 @@ export default function VideoPlayer({
   useEffect(() => {
     if (!artContainerRef.current || !streamUrl) return;
 
-    prevStreamUrlRef.current = streamUrl;
-    originalStreamUrlRef.current = streamUrl;
-    targetStreamUrlRef.current = streamUrl;
+    const rawInitialUrl = extractRawUrlFromLiveProxy(streamUrl);
+    prevStreamUrlRef.current = rawInitialUrl;
+    originalStreamUrlRef.current = rawInitialUrl;
+    targetStreamUrlRef.current = rawInitialUrl;
     prevStreamTypeRef.current = streamType;
     isSwitchingUrlRef.current = false;
     triedExtensionsRef.current.clear();
     triedUrlsRef.current.clear();
-    triedUrlsRef.current.add(streamUrl);
+    triedUrlsRef.current.add(rawInitialUrl);
     retryCountRef.current = 0;
+    authRetryCountRef.current = 0;
+    directFallbackTriedRef.current = false;
+    if (liveRetryTimerRef.current) {
+      clearTimeout(liveRetryTimerRef.current);
+      liveRetryTimerRef.current = null;
+    }
     hasRestoredRef.current = false;
     hasMarkedRef.current = false;
     hasAutoAdvancedRef.current = false;
@@ -838,12 +943,35 @@ export default function VideoPlayer({
     setNextEpisodeCountdown(null);
     setError(null);
 
-    const isHls = streamUrl.toLowerCase().includes('.m3u8') || streamType === 'live';
+    const resolveEffectiveUrl = (rawUrl: string, type: StreamType, useDirectOverride = false): string => {
+      const cleanRaw = extractRawUrlFromLiveProxy(rawUrl);
+      if (type !== 'live' || !cleanRaw || isLocalOfflineUrl(cleanRaw) || useDirectOverride) {
+        return cleanRaw;
+      }
+      if (!liveSessionIdRef.current) {
+        liveSessionIdRef.current = createLiveSessionId();
+      }
+      return buildLiveProxyUrl(cleanRaw, liveSessionIdRef.current);
+    };
+
+    if (streamType === 'live' && !isLocalOfflineUrl(rawInitialUrl)) {
+      if (liveSessionIdRef.current) {
+        stopLiveSession(liveSessionIdRef.current);
+      }
+      liveSessionIdRef.current = createLiveSessionId();
+    } else {
+      liveSessionIdRef.current = null;
+    }
+
+    const initialEffectiveUrl = resolveEffectiveUrl(rawInitialUrl, streamType, false);
+    const isHls = isHlsStreamUrl(rawInitialUrl, streamType);
     const currentDeviceCategory = deviceCategoryRef.current;
     const isTouchDevice = currentDeviceCategory !== 'desktop';
 
     // Configura flags nativas do Artplayer para sincronia e conforto por categoria de aparelho
+    // RECONNECT_TIME_MAX = 0 evita que o Artplayer dispare 5 reconexões ocultas em paralelo (que esgotam contas de 1 tela)
     try {
+      (Artplayer as any).RECONNECT_TIME_MAX = 0;
       (Artplayer as any).DBCLICK_FULLSCREEN = false;
       (Artplayer as any).MOBILE_CLICK_PLAY = false;
       (Artplayer as any).MOBILE_DBCLICK_PLAY = false;
@@ -867,7 +995,7 @@ export default function VideoPlayer({
     // Criação da instância Artplayer.js
     const art = new Artplayer({
       container: artContainerRef.current,
-      url: streamUrl,
+      url: initialEffectiveUrl,
       ...(isHls ? { type: 'm3u8' } : {}),
       poster: posterUrl || '',
       theme: '#8b5cf6',
@@ -1035,30 +1163,115 @@ export default function VideoPlayer({
       ],
       customType: {
         m3u8: function (video: HTMLVideoElement, url: string, player: Artplayer) {
+          // Proteção crítica contra a corrida assíncrona do Artplayer (await setTimeout(0)):
+          // impede que instâncias já destruídas (StrictMode ou troca rápida de canal) abram conexões HLS fantasmas
+          if (player.isDestroy || artInstanceRef.current !== player) {
+            return;
+          }
+
           if (Hls.isSupported()) {
-            if ((player as any).hls) {
-              (player as any).hls.destroy();
-            }
+            destroyHlsInstance(player);
+
+            const myGen = ++hlsLoadGenRef.current;
+            const isLiveMode = streamTypeRef.current === 'live';
+            const rawFailedUrl = extractRawUrlFromLiveProxy(url);
 
             const hls = new Hls({
               enableWorker: true,
-              lowLatencyMode: streamTypeRef.current === 'live',
-              backBufferLength: 90,
+              // Provedores IPTV Xtream usam HLS MPEG-TS padrão (segmentos 4-10s), NÃO LL-HLS;
+              // lowLatencyMode: true causa travamentos, polling excessivo e quedas de conexão
+              lowLatencyMode: false,
+              backBufferLength: isLiveMode ? 30 : 90,
+              maxBufferLength: 30,
+              maxMaxBufferLength: 60,
+              liveSyncDurationCount: 3,
+              liveMaxLatencyDurationCount: 10,
+              liveDurationInfinity: true,
+              manifestLoadPolicy: {
+                default: {
+                  maxTimeToFirstByteMs: 18000,
+                  maxLoadTimeMs: 25000,
+                  timeoutRetry: {
+                    maxNumRetry: 1,
+                    retryDelayMs: 1200,
+                    maxRetryDelayMs: 3000,
+                  },
+                  errorRetry: {
+                    maxNumRetry: 1,
+                    retryDelayMs: 1500,
+                    maxRetryDelayMs: 4000,
+                    shouldRetry: shouldRetryHlsHttp,
+                  },
+                },
+              },
+              playlistLoadPolicy: {
+                default: {
+                  maxTimeToFirstByteMs: 15000,
+                  maxLoadTimeMs: 25000,
+                  timeoutRetry: {
+                    maxNumRetry: 2,
+                    retryDelayMs: 1000,
+                    maxRetryDelayMs: 4000,
+                  },
+                  errorRetry: {
+                    maxNumRetry: 2,
+                    retryDelayMs: 1500,
+                    maxRetryDelayMs: 5000,
+                    shouldRetry: shouldRetryHlsHttp,
+                  },
+                },
+              },
+              fragLoadPolicy: {
+                default: {
+                  maxTimeToFirstByteMs: 15000,
+                  maxLoadTimeMs: 45000,
+                  timeoutRetry: {
+                    maxNumRetry: 2,
+                    retryDelayMs: 1000,
+                    maxRetryDelayMs: 4000,
+                  },
+                  errorRetry: {
+                    maxNumRetry: 3,
+                    retryDelayMs: 1200,
+                    maxRetryDelayMs: 5000,
+                    shouldRetry: shouldRetryHlsHttp,
+                  },
+                },
+              },
             });
 
             let hlsNetworkRetries = 0;
             let hlsMediaRetries = 0;
 
+            (player as any).hls = hls;
             hls.loadSource(url);
             hls.attachMedia(video);
-            (player as any).hls = hls;
 
-            player.on('destroy', () => {
-              hls.destroy();
-            });
+            const isStaleInstance = () =>
+              player.isDestroy ||
+              artInstanceRef.current !== player ||
+              (player as any).hls !== hls ||
+              hlsLoadGenRef.current !== myGen;
 
             // Seletor de Qualidades HLS
-            hls.on(Hls.Events.MANIFEST_PARSED, (event, data) => {
+            hls.on(Hls.Events.MANIFEST_PARSED, (_event, data) => {
+              if (isStaleInstance()) return;
+
+              authRetryCountRef.current = 0;
+              setError(null);
+              if (transitionTimeoutRef.current) {
+                clearTimeout(transitionTimeoutRef.current);
+                transitionTimeoutRef.current = null;
+              }
+              setIsTransitioning(false);
+
+              if (autoPlay && video.paused) {
+                player.play().catch(() => {
+                  setIsPlaying(false);
+                  isPlayingRef.current = false;
+                });
+              }
+
               if (data.levels && data.levels.length > 1) {
                 const autoItem = {
                   default: true,
@@ -1121,7 +1334,8 @@ export default function VideoPlayer({
             });
 
             // Faixas de Legenda
-            hls.on(Hls.Events.SUBTITLE_TRACKS_UPDATED, (event, data) => {
+            hls.on(Hls.Events.SUBTITLE_TRACKS_UPDATED, (_event, data) => {
+              if (isStaleInstance()) return;
               if (data.subtitleTracks && data.subtitleTracks.length > 0) {
                 const subItems = [
                   { default: hls.subtitleTrack === -1, html: 'Desativado', trackId: -1 },
@@ -1154,6 +1368,7 @@ export default function VideoPlayer({
 
             // Metadados de nível (codec e resolução)
             hls.on(Hls.Events.LEVEL_LOADED, () => {
+              if (isStaleInstance()) return;
               const currentLevel = hls.levels?.[hls.currentLevel];
               if (currentLevel && onVideoInfoRef.current) {
                 let codec: string | undefined = undefined;
@@ -1185,69 +1400,165 @@ export default function VideoPlayer({
               }
             });
 
-            // Tratamento de erros de rede ou decodificação
+            // Tratamento inteligente de erros de rede ou decodificação (sem rajadas que estouram 1 conexão)
             hls.on(Hls.Events.ERROR, (_, errData) => {
-              if (errData.fatal) {
-                switch (errData.type) {
-                  case Hls.ErrorTypes.NETWORK_ERROR: {
-                    const httpCode = (errData.response as any)?.code || (errData.response as any)?.status;
-                    if (httpCode >= 520 && httpCode <= 526) {
-                      hls.destroy();
-                      if (tryFallbackStreamRef.current?.(url)) break;
-                      setIsTransitioning(false);
-                      setError(`O servidor do provedor IPTV está temporariamente fora do ar (Erro Cloudflare ${httpCode} - Servidor de origem inacessível). Aguarde a recuperação pelo provedor.`);
+              if (isStaleInstance()) return;
+
+              const xhrDetails = errData.networkDetails as XMLHttpRequest | undefined;
+              let proxyError = '';
+              let upstreamStatusHeader = 0;
+              try {
+                proxyError = xhrDetails?.getResponseHeader?.('X-Live-Proxy-Error') || '';
+                upstreamStatusHeader = Number(xhrDetails?.getResponseHeader?.('X-Live-Proxy-Upstream-Status') || 0);
+              } catch {}
+
+              const httpCode = Number((errData.response as any)?.code || (errData.response as any)?.status || 0);
+              const effectiveStatus = upstreamStatusHeader || httpCode;
+
+              // Sessão substituída por outra aba ou canal na mesma conta: encerra imediatamente sem nunca reabrir conexão
+              if (proxyError === 'session_superseded' || httpCode === 409) {
+                destroyHlsInstance(player);
+                try {
+                  player.video?.pause();
+                } catch {}
+                setIsTransitioning(false);
+                setIsPlaying(false);
+                isPlayingRef.current = false;
+                setError('Transmissão encerrada nesta tela porque outro canal ou aba assumiu a conexão única da sua conta.');
+                return;
+              }
+
+              if (!errData.fatal) return;
+
+              if (proxyError === 'aborted' || httpCode === 499) {
+                destroyHlsInstance(player);
+                return;
+              }
+
+              switch (errData.type) {
+                case Hls.ErrorTypes.NETWORK_ERROR: {
+                  // 1. Bloqueio Cloudflare WAF no proxy (nenhuma conexão Xtream foi aberta): tenta outro espelho ou fallback direto
+                  if (proxyError === 'cloudflare_blocked') {
+                    destroyHlsInstance(player);
+                    if (tryFallbackStreamRef.current?.(rawFailedUrl)) break;
+                    if (!directFallbackTriedRef.current && !hasNativeLiveProxy() && isLiveProxyUrl(url)) {
+                      directFallbackTriedRef.current = true;
+                      reloadOrSwitchUrlRef.current?.(originalStreamUrlRef.current, true, true);
                       break;
                     }
-                    if (httpCode === 401 || httpCode === 403) {
-                      hls.destroy();
-                      if (tryFallbackStreamRef.current?.(url)) break;
-                      setIsTransitioning(false);
-                      setError(`Conexão recusada pelo provedor IPTV (HTTP ${httpCode}). Verifique se sua lista está ativa ou se outro aparelho já está conectado simultaneamente (limite de 1 tela atingido).`);
-                      break;
-                    }
-                    if (hlsNetworkRetries < 2) {
-                      hlsNetworkRetries += 1;
-                      console.warn(`[HLS] Tentando recuperar erro de rede (${hlsNetworkRetries}/2)...`, errData);
-                      hls.startLoad();
-                    } else {
-                      console.error('[HLS] Falha persistente de rede:', errData);
-                      hls.destroy();
-                      if (tryFallbackStreamRef.current?.(url)) break;
-                      setIsTransitioning(false);
-                      setIsPlaying(false);
-                      isPlayingRef.current = false;
-                      setError('Falha de conexão com o servidor IPTV ao carregar o stream HLS (.m3u8).');
-                    }
-                    break;
-                  }
-                  case Hls.ErrorTypes.MEDIA_ERROR:
-                    if (hlsMediaRetries < 2) {
-                      hlsMediaRetries += 1;
-                      console.warn(`[HLS] Tentando recuperar erro de mídia (${hlsMediaRetries}/2)...`);
-                      hls.recoverMediaError();
-                    } else {
-                      hls.destroy();
-                      if (tryFallbackStreamRef.current?.(url)) break;
-                      setIsTransitioning(false);
-                      setIsPlaying(false);
-                      isPlayingRef.current = false;
-                      setError('Erro de decodificação de mídia no stream HLS.');
-                    }
-                    break;
-                  default:
-                    console.error('[HLS] Erro fatal irrecuperável:', errData);
-                    hls.destroy();
-                    if (tryFallbackStreamRef.current?.(url)) break;
                     setIsTransitioning(false);
                     setIsPlaying(false);
                     isPlayingRef.current = false;
-                    setError('Não foi possível carregar a transmissão. O servidor de origem pode estar temporariamente offline.');
+                    setError('O provedor IPTV bloqueou o acesso via proxy (Cloudflare WAF). Tente novamente ou utilize o aplicativo Android.');
                     break;
+                  }
+
+                  // 2. Erro de origem Cloudflare (520-526): servidor de origem do provedor fora do ar -> tenta próximo espelho
+                  if (proxyError === 'cloudflare_origin' || (effectiveStatus >= 520 && effectiveStatus <= 526)) {
+                    destroyHlsInstance(player);
+                    if (tryFallbackStreamRef.current?.(rawFailedUrl)) break;
+                    setIsTransitioning(false);
+                    setIsPlaying(false);
+                    isPlayingRef.current = false;
+                    setError(`O servidor do provedor IPTV está temporariamente fora do ar (Erro Cloudflare ${effectiveStatus || 522}). Aguarde a recuperação pelo provedor.`);
+                    break;
+                  }
+
+                  // 3. Recusa de autenticação / limite de conexões (401/403/429/509):
+                  // NÃO dispara rajada em todos os espelhos; aguarda 1.8s para o painel liberar a conexão do canal anterior e tenta 1 vez
+                  if (
+                    proxyError === 'upstream_auth' ||
+                    effectiveStatus === 401 ||
+                    effectiveStatus === 403 ||
+                    effectiveStatus === 429 ||
+                    effectiveStatus === 509
+                  ) {
+                    destroyHlsInstance(player);
+                    if (liveSessionIdRef.current) {
+                      stopLiveSession(liveSessionIdRef.current);
+                    }
+                    if (authRetryCountRef.current < 1) {
+                      authRetryCountRef.current += 1;
+                      console.warn(`[HLS] HTTP ${effectiveStatus || httpCode} no canal ao vivo. Aguardando 1.8s para liberação de conexão e tentando novamente (1/1)...`);
+                      if (liveRetryTimerRef.current) clearTimeout(liveRetryTimerRef.current);
+                      liveRetryTimerRef.current = setTimeout(() => {
+                        liveRetryTimerRef.current = null;
+                        if (!player.isDestroy && artInstanceRef.current === player) {
+                          reloadOrSwitchUrlRef.current?.(rawFailedUrl, true);
+                        }
+                      }, 1800);
+                      break;
+                    }
+                    setIsTransitioning(false);
+                    setIsPlaying(false);
+                    isPlayingRef.current = false;
+                    setError(`Conexão recusada pelo provedor IPTV (HTTP ${effectiveStatus || httpCode}). Verifique se sua lista está ativa ou se outro aparelho está usando a mesma conta simultaneamente (limite de 1 tela).`);
+                    break;
+                  }
+
+                  // 4. Canal inexistente ou offline (404/410) — não dispara nos demais espelhos do mesmo cluster
+                  if (proxyError === 'upstream_not_found' || effectiveStatus === 404 || effectiveStatus === 410) {
+                    destroyHlsInstance(player);
+                    setIsTransitioning(false);
+                    setIsPlaying(false);
+                    isPlayingRef.current = false;
+                    setError('Este canal está temporariamente fora do ar ou indisponível no provedor IPTV (HTTP 404).');
+                    break;
+                  }
+
+                  // 5. Outros erros de rede / timeout: 1 tentativa de recuperação antes de alternar espelho
+                  // NÃO faz fallback direto a partir de outro IP aqui para jamais criar 2 conexões simultâneas em IPs distintos
+                  if (hlsNetworkRetries < 1) {
+                    hlsNetworkRetries += 1;
+                    console.warn(`[HLS] Tentando recuperar erro de rede (${hlsNetworkRetries}/1)...`, errData);
+                    if (liveRetryTimerRef.current) clearTimeout(liveRetryTimerRef.current);
+                    liveRetryTimerRef.current = setTimeout(() => {
+                      liveRetryTimerRef.current = null;
+                      if (!isStaleInstance()) {
+                        hls.startLoad();
+                      }
+                    }, 1200);
+                  } else {
+                    console.error('[HLS] Falha persistente de rede:', errData);
+                    destroyHlsInstance(player);
+                    if (tryFallbackStreamRef.current?.(rawFailedUrl)) break;
+                    setIsTransitioning(false);
+                    setIsPlaying(false);
+                    isPlayingRef.current = false;
+                    setError('Falha de conexão com o servidor IPTV ao carregar o canal ao vivo. Verifique sua internet ou tente outro canal.');
+                  }
+                  break;
                 }
+                case Hls.ErrorTypes.MEDIA_ERROR:
+                  if (hlsMediaRetries < 2) {
+                    hlsMediaRetries += 1;
+                    console.warn(`[HLS] Tentando recuperar erro de mídia (${hlsMediaRetries}/2)...`);
+                    hls.recoverMediaError();
+                  } else {
+                    destroyHlsInstance(player);
+                    if (tryFallbackStreamRef.current?.(rawFailedUrl)) break;
+                    setIsTransitioning(false);
+                    setIsPlaying(false);
+                    isPlayingRef.current = false;
+                    setError('Erro de decodificação de mídia no stream ao vivo.');
+                  }
+                  break;
+                default:
+                  console.error('[HLS] Erro fatal irrecuperável:', errData);
+                  destroyHlsInstance(player);
+                  if (tryFallbackStreamRef.current?.(rawFailedUrl)) break;
+                  setIsTransitioning(false);
+                  setIsPlaying(false);
+                  isPlayingRef.current = false;
+                  setError('Não foi possível carregar a transmissão ao vivo. O canal pode estar temporariamente offline.');
+                  break;
               }
             });
           } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
             video.src = url;
+            if (autoPlay) {
+              video.play().catch(() => {});
+            }
           } else {
             setError('Seu navegador não possui suporte nativo à reprodução de streams HLS (.m3u8).');
           }
@@ -1863,22 +2174,57 @@ export default function VideoPlayer({
       }
     });
 
-    const reloadOrSwitchUrl = (nextUrl: string, forceSameUrlReload = false) => {
+    const reloadOrSwitchUrl = (
+      nextUrl: string,
+      forceSameUrlReload = false,
+      useDirectOverride = false
+    ) => {
       if (art.isDestroy) return;
-      const isNextHls = nextUrl.toLowerCase().includes('.m3u8') || streamTypeRef.current === 'live';
-
-      if ((art as any).hls) {
-        try {
-          (art as any).hls.destroy();
-        } catch {}
-        (art as any).hls = null;
+      if (liveRetryTimerRef.current) {
+        clearTimeout(liveRetryTimerRef.current);
+        liveRetryTimerRef.current = null;
+      }
+      if (liveSwitchDebounceRef.current) {
+        clearTimeout(liveSwitchDebounceRef.current);
+        liveSwitchDebounceRef.current = null;
       }
 
-      targetStreamUrlRef.current = nextUrl;
+      const cleanRawUrl = extractRawUrlFromLiveProxy(nextUrl);
+      const isNextHls = isHlsStreamUrl(cleanRawUrl, streamTypeRef.current);
+
+      destroyHlsInstance(art);
+
+      if (streamTypeRef.current === 'live' && !isLocalOfflineUrl(cleanRawUrl)) {
+        if (liveSessionIdRef.current) {
+          stopLiveSession(liveSessionIdRef.current);
+        }
+        liveSessionIdRef.current = createLiveSessionId();
+      } else {
+        liveSessionIdRef.current = null;
+      }
+
+      const effectiveUrl = resolveEffectiveUrl(cleanRawUrl, streamTypeRef.current, useDirectOverride);
+      targetStreamUrlRef.current = cleanRawUrl;
       (art.option as any).type = isNextHls ? 'm3u8' : '';
 
-      if (!forceSameUrlReload && nextUrl !== art.url) {
-        art.switchUrl(nextUrl)
+      // Para streams HLS / TV ao Vivo: NUNCA chama art.switchUrl() porque ele força currentTime = 0
+      // no evento loadedmetadata e compara contra video.src ('blob:...'), quebrando transmissões ao vivo.
+      if (isNextHls && (art.option as any).customType?.m3u8 && art.video) {
+        isSwitchingUrlRef.current = true;
+        try {
+          art.video.pause();
+          art.video.removeAttribute('src');
+          art.video.load();
+        } catch {}
+        isSwitchingUrlRef.current = false;
+
+        art.option.url = effectiveUrl;
+        (art.option as any).customType.m3u8(art.video, effectiveUrl, art);
+        return;
+      }
+
+      if (!forceSameUrlReload && effectiveUrl !== art.url) {
+        art.switchUrl(effectiveUrl)
           .then(() => {
             if (autoPlay && art.video?.paused) {
               art.play().catch(() => {
@@ -1891,17 +2237,6 @@ export default function VideoPlayer({
         return;
       }
 
-      if (isNextHls && (art.option as any).customType?.m3u8 && art.video) {
-        (art.option as any).customType.m3u8(art.video, nextUrl, art);
-        if (autoPlay) {
-          art.play().catch(() => {
-            setIsPlaying(false);
-            isPlayingRef.current = false;
-          });
-        }
-        return;
-      }
-
       if (art.video) {
         // Silencia evento transitório ao limpar src antes de reatribuir o mesmo URL
         isSwitchingUrlRef.current = true;
@@ -1909,8 +2244,8 @@ export default function VideoPlayer({
         art.video.removeAttribute('src');
         art.video.load();
         isSwitchingUrlRef.current = false;
-        art.video.src = nextUrl;
-        art.option.url = nextUrl;
+        art.video.src = effectiveUrl;
+        art.option.url = effectiveUrl;
         art.video.load();
         if (autoPlay) {
           art.video.play().catch(() => {
@@ -1920,10 +2255,12 @@ export default function VideoPlayer({
         }
       }
     };
+    reloadOrSwitchUrlRef.current = reloadOrSwitchUrl;
 
     const tryFallbackStream = (failedUrl: string): boolean => {
       if (art.isDestroy) return false;
-      if (failedUrl) triedUrlsRef.current.add(failedUrl);
+      const cleanFailedUrl = extractRawUrlFromLiveProxy(failedUrl);
+      if (cleanFailedUrl) triedUrlsRef.current.add(cleanFailedUrl);
 
       // 1. Tenta outros espelhos do servidor IPTV sem alterar a extensão primeiro
       const mirrorUrl = fallbackStreamUrlsRef.current.find(
@@ -1936,7 +2273,18 @@ export default function VideoPlayer({
           console.info(`[VideoPlayer] Alternando para espelho de fallback: ${origin}`);
         } catch {}
         try {
-          reloadOrSwitchUrl(mirrorUrl);
+          // Em TV ao Vivo, aguarda breve intervalo (400ms) para liberar o socket anterior antes de abrir o espelho
+          if (streamTypeRef.current === 'live') {
+            if (liveRetryTimerRef.current) clearTimeout(liveRetryTimerRef.current);
+            liveRetryTimerRef.current = setTimeout(() => {
+              liveRetryTimerRef.current = null;
+              if (!art.isDestroy && artInstanceRef.current === art) {
+                reloadOrSwitchUrl(mirrorUrl, true);
+              }
+            }, 400);
+          } else {
+            reloadOrSwitchUrl(mirrorUrl);
+          }
           return true;
         } catch (e) {
           console.warn('[VideoPlayer] Falha ao alternar para espelho de fallback:', e);
@@ -1944,10 +2292,10 @@ export default function VideoPlayer({
       }
 
       // 2. Se VOD não-live falhar nos espelhos, testa extensões reproduzíveis (.mp4, .mkv, .m3u8)
-      const baseUrl = originalStreamUrlRef.current || failedUrl;
+      const baseUrl = originalStreamUrlRef.current || cleanFailedUrl;
       if (streamTypeRef.current !== 'live' && baseUrl && !baseUrl.toLowerCase().includes('.m3u8')) {
         const extMatch = baseUrl.match(/\.([a-zA-Z0-9]+)(?:\?.*)?$/);
-        const currentExtMatch = failedUrl.match(/\.([a-zA-Z0-9]+)(?:\?.*)?$/);
+        const currentExtMatch = cleanFailedUrl.match(/\.([a-zA-Z0-9]+)(?:\?.*)?$/);
         if (extMatch) triedExtensionsRef.current.add(extMatch[1].toLowerCase());
         if (currentExtMatch) triedExtensionsRef.current.add(currentExtMatch[1].toLowerCase());
 
@@ -1989,6 +2337,12 @@ export default function VideoPlayer({
         return;
       }
 
+      // Se HLS.js está ativo gerenciando o stream, delega exclusivamente ao handler Hls.Events.ERROR
+      // para evitar duplicidade de reconexões/fallbacks simultâneos
+      if ((art as any).hls && isHlsStreamUrl(targetStreamUrlRef.current || streamUrl, streamTypeRef.current)) {
+        return;
+      }
+
       const mediaErr = art.video?.error;
 
       // Se o erro for MEDIA_ERR_ABORTED (código 1), significa que a mídia anterior foi cancelada propositalmente
@@ -2008,7 +2362,10 @@ export default function VideoPlayer({
         return;
       }
 
-      const currentUrl = art.url || targetStreamUrlRef.current || originalStreamUrlRef.current || streamUrl;
+      const currentUrl =
+        targetStreamUrlRef.current ||
+        originalStreamUrlRef.current ||
+        extractRawUrlFromLiveProxy(streamUrl);
       const baseUrl = originalStreamUrlRef.current || currentUrl;
 
       console.warn('[VideoPlayer] Erro no stream de vídeo:', {
@@ -2144,7 +2501,15 @@ export default function VideoPlayer({
     });
 
     const flushProgress = () => {
-      if (streamTypeRef.current !== 'live' && lastReportedTimeRef.current > 5 && lastDurationRef.current > 0) {
+      if (streamTypeRef.current === 'live') {
+        destroyHlsInstance(artInstanceRef.current);
+        if (liveSessionIdRef.current) {
+          stopLiveSession(liveSessionIdRef.current, true);
+          liveSessionIdRef.current = null;
+        }
+        return;
+      }
+      if (lastReportedTimeRef.current > 5 && lastDurationRef.current > 0) {
         if (lastReportedTimeRef.current < lastDurationRef.current - 10) {
           try {
             localStorage.setItem(
@@ -2171,6 +2536,14 @@ export default function VideoPlayer({
         clearTimeout(inactivityTimer);
         inactivityTimer = null;
       }
+      if (liveRetryTimerRef.current) {
+        clearTimeout(liveRetryTimerRef.current);
+        liveRetryTimerRef.current = null;
+      }
+      if (liveSwitchDebounceRef.current) {
+        clearTimeout(liveSwitchDebounceRef.current);
+        liveSwitchDebounceRef.current = null;
+      }
       if (playerEl) {
         playerEl.removeEventListener('click', handlePlayerClick, true);
         playerEl.removeEventListener('touchstart', handleTouchStart);
@@ -2190,9 +2563,17 @@ export default function VideoPlayer({
       isFullscreenRef.current = false;
       setFullscreenCutoutMode(false);
       setPlayerMountNode(null);
+      reloadOrSwitchUrlRef.current = null;
+      tryFallbackStreamRef.current = null;
       if (artInstanceRef.current) {
         const currentArt = artInstanceRef.current;
         const playerNode = currentArt.template?.$player;
+        // Encerra o HLS e a sessão proxy ANTES de limpar o <video> e destruir o Artplayer
+        destroyHlsInstance(currentArt);
+        if (liveSessionIdRef.current) {
+          stopLiveSession(liveSessionIdRef.current);
+          liveSessionIdRef.current = null;
+        }
         try {
           if (currentArt.fullscreenWeb) {
             currentArt.fullscreenWeb = false;
@@ -2214,20 +2595,27 @@ export default function VideoPlayer({
     };
   }, [streamType, retryKey, hasStreamUrl, toggleFullscreen, markCurrentAsCompleted]);
 
-  // 2. Efeito de Atualização da URL: quando o capítulo muda (autoplay/manual) ou URL local é resolvida,
+  // 2. Efeito de Atualização da URL: quando o capítulo/canal muda (autoplay/manual) ou URL local é resolvida,
   // atualiza o Artplayer suavemente SEM destruir a instância, mantendo 100% o fullscreen e a orientação.
   useEffect(() => {
     const art = artInstanceRef.current;
     if (!art || art.isDestroy) return;
-    if (!streamUrl || prevStreamUrlRef.current === streamUrl) return;
+    const rawNextUrl = extractRawUrlFromLiveProxy(streamUrl);
+    if (!rawNextUrl || prevStreamUrlRef.current === rawNextUrl) return;
 
-    prevStreamUrlRef.current = streamUrl;
-    originalStreamUrlRef.current = streamUrl;
-    targetStreamUrlRef.current = streamUrl;
+    prevStreamUrlRef.current = rawNextUrl;
+    originalStreamUrlRef.current = rawNextUrl;
+    targetStreamUrlRef.current = rawNextUrl;
     triedExtensionsRef.current.clear();
     triedUrlsRef.current.clear();
-    triedUrlsRef.current.add(streamUrl);
+    triedUrlsRef.current.add(rawNextUrl);
     retryCountRef.current = 0;
+    authRetryCountRef.current = 0;
+    directFallbackTriedRef.current = false;
+    if (liveRetryTimerRef.current) {
+      clearTimeout(liveRetryTimerRef.current);
+      liveRetryTimerRef.current = null;
+    }
     hasRestoredRef.current = false;
     hasMarkedRef.current = false;
     hasAutoAdvancedRef.current = false;
@@ -2285,22 +2673,39 @@ export default function VideoPlayer({
     }, 5000);
 
     // Limpa instância HLS anterior e atualiza o tipo do Artplayer conforme o novo fluxo
-    const isNewHls = streamUrl.toLowerCase().includes('.m3u8') || streamType === 'live';
-    if ((art as any).hls) {
-      try {
-        (art as any).hls.destroy();
-      } catch (e) {}
-      (art as any).hls = null;
-    }
-    (art.option as any).type = isNewHls ? 'm3u8' : '';
-
+    const isNewHls = isHlsStreamUrl(rawNextUrl, streamType);
     setError(null);
     if (switchingTimeoutRef.current) clearTimeout(switchingTimeoutRef.current);
+
+    if (isNewHls) {
+      // Encerra imediatamente o canal anterior e aguarda 250ms de debounce (zapping rápido no controle/lista
+      // só abre conexão para o canal final escolhido, garantindo rigorosamente 1 conexão ativa)
+      destroyHlsInstance(art);
+      if (liveSessionIdRef.current) {
+        stopLiveSession(liveSessionIdRef.current);
+        liveSessionIdRef.current = null;
+      }
+      if (liveSwitchDebounceRef.current) {
+        clearTimeout(liveSwitchDebounceRef.current);
+        liveSwitchDebounceRef.current = null;
+      }
+      liveSwitchDebounceRef.current = setTimeout(() => {
+        liveSwitchDebounceRef.current = null;
+        if (!art.isDestroy && artInstanceRef.current === art) {
+          reloadOrSwitchUrlRef.current?.(rawNextUrl, true);
+          ensureFullscreenPreserved();
+        }
+      }, 250);
+      return;
+    }
+
+    destroyHlsInstance(art);
+    (art.option as any).type = '';
 
     const shouldAutoPlay = autoPlay || isPlayingRef.current;
 
     try {
-      art.switchUrl(streamUrl).then(() => {
+      art.switchUrl(rawNextUrl).then(() => {
         ensureFullscreenPreserved();
         setIsTransitioning(false);
         if (shouldAutoPlay && art.video?.paused) {
@@ -2343,7 +2748,7 @@ export default function VideoPlayer({
               <div className="relative z-10 flex flex-col items-center gap-3 px-6 text-center max-w-lg">
                 <div className="w-10 h-10 border-4 border-violet-500 border-t-transparent rounded-full animate-spin shadow-lg" />
                 <span className="text-[11px] font-bold uppercase tracking-widest text-violet-300">
-                  Carregando capítulo
+                  {streamType === 'live' ? 'Sintonizando canal' : 'Carregando capítulo'}
                 </span>
                 <p className="text-sm sm:text-base font-bold text-white line-clamp-2 drop-shadow-md">
                   {title}

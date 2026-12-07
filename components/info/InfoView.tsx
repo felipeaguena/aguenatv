@@ -529,7 +529,10 @@ export default function InfoView({ type, id }: InfoViewProps) {
   }, [item?.title, item?.name, enrichedMetadata]);
 
   // Tipos e helpers de download offline (declarados antes dos retornos antecipados para respeitar as Regras dos Hooks)
-  const streamType = (item?.stream_type || (type === 'series' ? 'series' : 'movie')) as StreamType;
+  const streamType = (
+    item?.stream_type ||
+    (type === 'series' ? 'series' : type === 'movies' || type === 'movie' ? 'movie' : 'live')
+  ) as StreamType;
   const isSeries = (streamType as string) === 'series' || type === 'series';
   const isMovie = (streamType as string) === 'movie' || (streamType as string) === 'movies' || type === 'movie' || type === 'movies';
 

@@ -10,7 +10,7 @@ import {
 } from '@/lib/db-local';
 import { initSearchIndex } from '@/lib/search-index';
 import { BaseStreamItem, IPTVAccount } from '@/lib/types';
-import { fetchIPTVApi } from '@/lib/iptv-client';
+import { fetchIPTVApi, resolveWorkingStreamHost } from '@/lib/iptv-client';
 
 interface SyncModalProps {
   isOpen: boolean;
@@ -91,6 +91,9 @@ export default function SyncModal({ isOpen, onClose, onSyncComplete }: SyncModal
       const fetchEndpoint = async (action: string) => {
         return fetchIPTVApi(config, { action });
       };
+
+      // Resolve e memoriza o host operacional uma única vez antes das consultas paralelas (evita rajada tripla de fallback)
+      await resolveWorkingStreamHost(config);
 
       // 1. Busca Categorias
       setProgressMsg('Buscando categorias do servidor...');

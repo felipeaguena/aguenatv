@@ -72,6 +72,7 @@ import ImageWithFallback from '@/components/ui/ImageWithFallback';
 import { useFavorites } from '@/hooks/useFavorites';
 import { useWatched } from '@/hooks/useWatched';
 import { useContinueWatching } from '@/hooks/useContinueWatching';
+import { usePlayer } from '@/context/PlayerContext';
 import {
   extractSizeFromXtreamPayload,
   formatVodSize,
@@ -131,10 +132,16 @@ export default function WatchView({ type, id }: WatchViewProps) {
   const [enrichedMetadata, setEnrichedMetadata] = useState<EnrichedMetadata | null>(null);
   const [suggestions, setSuggestions] = useState<BaseStreamItem[]>([]);
 
-  // Custom Hooks para Favoritos e Histórico
+  // Custom Hooks para Favoritos, Histórico e Player Global
   const { isFavorite, addFavorite, removeFavorite } = useFavorites();
   const { isWatched, markWatched, removeWatched } = useWatched();
   const { saveProgress } = useContinueWatching({ subscribe: false });
+  const { close: closeFloatingPlayer } = usePlayer();
+
+  // Garante que o MiniPlayer/FloatingPlayer seja fechado ao entrar na tela de reprodução (evita 2 conexões simultâneas)
+  useEffect(() => {
+    closeFloatingPlayer();
+  }, [closeFloatingPlayer]);
 
   // Estados e Gerenciamento Unificado de Download Offline (0ms e sincronização total)
   const {
@@ -525,21 +532,23 @@ export default function WatchView({ type, id }: WatchViewProps) {
 
     let isMounted = true;
     async function loadMetadataAndSuggestions() {
-      // 1. Busca metadados enriquecidos
-      let meta: EnrichedMetadata | null = null;
-      try {
-        const titleToSearch = item!.title || item!.name;
-        const categoryParam = item!.category_name ? `&category=${encodeURIComponent(item!.category_name)}` : '';
-        const res = await fetch(`/api/metadata?title=${encodeURIComponent(titleToSearch)}&type=${item!.stream_type}${categoryParam}`);
-        if (res.ok) {
-          const data: EnrichedMetadata = await res.json();
-          if (data.source !== 'none') {
-            meta = data;
-            if (isMounted) setEnrichedMetadata(data);
+      // 1. Busca metadados enriquecidos (TV ao Vivo usa estritamente dados da lista IPTV, sem TMDb)
+      if (item!.stream_type === 'live') {
+        if (isMounted) setEnrichedMetadata(null);
+      } else {
+        try {
+          const titleToSearch = item!.title || item!.name;
+          const categoryParam = item!.category_name ? `&category=${encodeURIComponent(item!.category_name)}` : '';
+          const res = await fetch(`/api/metadata?title=${encodeURIComponent(titleToSearch)}&type=${item!.stream_type}${categoryParam}`);
+          if (res.ok) {
+            const data: EnrichedMetadata = await res.json();
+            if (data.source !== 'none') {
+              if (isMounted) setEnrichedMetadata(data);
+            }
           }
+        } catch (err) {
+          console.warn('Erro ao carregar metadados adicionais:', err);
         }
-      } catch (err) {
-        console.warn('Erro ao carregar metadados adicionais:', err);
       }
 
       // 2. Busca sugestões no banco local Dexie com base na categoria e estilo
@@ -1153,15 +1162,24 @@ export default function WatchView({ type, id }: WatchViewProps) {
 
   // Navegação de retorno anti-looping: watch -> info -> categoria -> raiz
   const handleBack = useCallback(() => {
-    const infoUrl = getInfoUrl(streamType, id);
+    const infoUrl = getInfoUrl(streamType, currentStreamId);
     router.replace(infoUrl);
-  }, [router, streamType, id]);
+  }, [router, streamType, currentStreamId]);
 
-  // Callbacks para troca de item
+  // Callbacks para troca de canal/item sem remontar o WatchView (mantém 1 única conexão ativa e preserva fullscreen)
   const handleSwitchStream = useCallback((newStream: BaseStreamItem) => {
-    setCurrentStreamId(newStream.stream_id);
-    router.replace(getWatchUrl(newStream.stream_type, newStream.stream_id));
-  }, [router]);
+    const nextId = String(newStream.stream_id);
+    if (newStream.stream_type === streamType) {
+      setItem(newStream);
+      setCurrentStreamId(nextId);
+      if (typeof window !== 'undefined') {
+        window.history.replaceState(null, '', getWatchUrl(newStream.stream_type, nextId));
+      }
+      return;
+    }
+    setCurrentStreamId(nextId);
+    router.replace(getWatchUrl(newStream.stream_type, nextId));
+  }, [router, streamType]);
 
   const isCurrentlyInFullscreen = useCallback(() => {
     if (typeof document === 'undefined') return false;
@@ -1489,7 +1507,7 @@ export default function WatchView({ type, id }: WatchViewProps) {
         {/* Ações Rápidas: Info, Favorito, Assistido */}
         <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap shrink-0">
           <Link
-            href={getInfoUrl(streamType, id)}
+            href={getInfoUrl(streamType, currentStreamId)}
             className="px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-xl bg-white/5 hover:bg-white/10 text-neutral-300 text-xs font-semibold border border-white/10 flex items-center gap-1.5 transition"
           >
             <Info className="w-3.5 h-3.5" />

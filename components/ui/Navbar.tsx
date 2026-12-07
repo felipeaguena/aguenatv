@@ -50,7 +50,7 @@ export default function Navbar() {
   const searchTimerRef = useRef<NodeJS.Timeout | null>(null);
   const searchIdRef = useRef(0);
   const [isNative, setIsNative] = useState(false);
-  const [installedVersion, setInstalledVersion] = useState<string>('0.2.5');
+  const [installedVersion, setInstalledVersion] = useState<string>('0.3.2');
 
   // Detecta a versão instalada no APK via Capacitor nativo
   useEffect(() => {

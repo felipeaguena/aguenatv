@@ -31,6 +31,8 @@ import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.BridgeWebViewClient;
 import com.getcapacitor.WebViewListener;
 import java.io.BufferedReader;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
@@ -38,19 +40,29 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
+import java.io.PushbackInputStream;
 import java.io.RandomAccessFile;
+import java.net.HttpURLConnection;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Date;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.Iterator;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -68,6 +80,95 @@ public class MainActivity extends BridgeActivity {
     private ServerSocket localVideoServerSocket;
     private int localVideoServerPort = 0;
     private final ExecutorService videoServerExecutor = Executors.newCachedThreadPool();
+
+    // Controle estrito de sessão única para proxy nativo de TV Ao Vivo (/_native_live_proxy_)
+    private static final Pattern M3U8_URI_ATTR_PATTERN = Pattern.compile("URI=\"([^\"]+)\"");
+    private final Object liveProxyLock = new Object();
+    private volatile String activeLiveProxySid = null;
+    private final Set<HttpURLConnection> activeLiveConnections =
+        Collections.newSetFromMap(new IdentityHashMap<>());
+    private final Set<String> supersededLiveSids = new java.util.LinkedHashSet<>();
+    private final Map<String, String> pinnedLiveRedirects = new HashMap<>();
+    private final Map<String, String> pinnedLiveCookies = new HashMap<>();
+
+    private void disconnectAllAsync(List<HttpURLConnection> toClose) {
+        if (toClose == null || toClose.isEmpty()) return;
+        videoServerExecutor.execute(() -> {
+            for (HttpURLConnection conn : toClose) {
+                try {
+                    conn.disconnect();
+                } catch (Exception ignored) {}
+            }
+        });
+    }
+
+    private boolean switchOrEnsureLiveSession(String sid) {
+        String normalizedSid = (sid != null && !sid.trim().isEmpty()) ? sid.trim() : "default";
+        List<HttpURLConnection> toClose = null;
+        synchronized (liveProxyLock) {
+            if (supersededLiveSids.contains(normalizedSid)) {
+                return false;
+            }
+            if (activeLiveProxySid != null && !activeLiveProxySid.equals(normalizedSid)) {
+                toClose = new ArrayList<>(activeLiveConnections);
+                activeLiveConnections.clear();
+                supersededLiveSids.add(activeLiveProxySid);
+                if (supersededLiveSids.size() > 50) {
+                    Iterator<String> it = supersededLiveSids.iterator();
+                    if (it.hasNext()) {
+                        it.next();
+                        it.remove();
+                    }
+                }
+                pinnedLiveRedirects.clear();
+                pinnedLiveCookies.clear();
+            }
+            activeLiveProxySid = normalizedSid;
+        }
+        disconnectAllAsync(toClose);
+        return true;
+    }
+
+    private boolean registerLiveConnection(String sid, HttpURLConnection conn) {
+        String normalizedSid = (sid != null && !sid.trim().isEmpty()) ? sid.trim() : "default";
+        synchronized (liveProxyLock) {
+            if (activeLiveProxySid != null && !activeLiveProxySid.equals(normalizedSid)) {
+                return false;
+            }
+            activeLiveProxySid = normalizedSid;
+            activeLiveConnections.add(conn);
+            return true;
+        }
+    }
+
+    private void unregisterLiveConnection(HttpURLConnection conn) {
+        if (conn == null) return;
+        synchronized (liveProxyLock) {
+            activeLiveConnections.remove(conn);
+        }
+    }
+
+    private void stopLiveProxyInternal(String targetSid) {
+        String cleanSid = targetSid != null ? targetSid.trim() : "";
+        List<HttpURLConnection> toClose = null;
+        synchronized (liveProxyLock) {
+            if (!cleanSid.isEmpty() && activeLiveProxySid != null && !activeLiveProxySid.equals(cleanSid)) {
+                supersededLiveSids.add(cleanSid);
+                return;
+            }
+            toClose = new ArrayList<>(activeLiveConnections);
+            activeLiveConnections.clear();
+            pinnedLiveRedirects.clear();
+            pinnedLiveCookies.clear();
+            if (activeLiveProxySid != null && !activeLiveProxySid.isEmpty()) {
+                supersededLiveSids.add(activeLiveProxySid);
+            }
+            if (cleanSid.isEmpty() || cleanSid.equals(activeLiveProxySid)) {
+                activeLiveProxySid = null;
+            }
+        }
+        disconnectAllAsync(toClose);
+    }
 
     private synchronized void startLocalVideoServer() {
         if (localVideoServerSocket != null && !localVideoServerSocket.isClosed() && localVideoServerPort > 0) {
@@ -641,6 +742,16 @@ public class MainActivity extends BridgeActivity {
         }
 
         @JavascriptInterface
+        public boolean hasNativeLiveProxy() {
+            return true;
+        }
+
+        @JavascriptInterface
+        public void stopLiveProxy(String sid) {
+            stopLiveProxyInternal(sid);
+        }
+
+        @JavascriptInterface
         public String getOfflineVideoUrl(String fileName) {
             if (fileName == null) return "";
             if (fileName.contains("/")) {
@@ -836,6 +947,12 @@ public class MainActivity extends BridgeActivity {
 
                     String path = url.getPath();
 
+                    // Proxy nativo on-device para TV ao Vivo (HLS): usa o IP real do aparelho, resolve redirects HTTP<->HTTPS,
+                    // reescreve playlists M3U8 relativas/absolutas e evita corrupção de responseURL do CapacitorHttp
+                    if (path != null && path.startsWith("/_native_live_proxy_")) {
+                        return handleNativeLiveProxyRequest(request);
+                    }
+
                     // Intercepta arquivos de vídeo offline (local) para reprodução offline instantânea com busca/range
                     if (path != null && (path.contains("/_local_video_/") || path.contains("/videos/offline_"))) {
                         String fileName = path.substring(path.lastIndexOf('/') + 1);
@@ -888,6 +1005,502 @@ public class MainActivity extends BridgeActivity {
                 // Não faz nada em APIs antigas para evitar sobrescrever a página ativa por falha em sub-recursos
             }
         });
+    }
+
+    private static boolean nativeBytesStartWithExtM3u(byte[] buf, int len) {
+        int offset = 0;
+        if (len >= 3 && (buf[0] & 0xFF) == 0xEF && (buf[1] & 0xFF) == 0xBB && (buf[2] & 0xFF) == 0xBF) {
+            offset = 3;
+        }
+        while (offset < len && (buf[offset] == ' ' || buf[offset] == '\t' || buf[offset] == '\n' || buf[offset] == '\r')) {
+            offset++;
+        }
+        byte[] magic = "#EXTM3U".getBytes(StandardCharsets.US_ASCII);
+        if (len - offset < magic.length) return false;
+        for (int i = 0; i < magic.length; i++) {
+            if (buf[offset + i] != magic[i]) return false;
+        }
+        return true;
+    }
+
+    private static boolean nativeBytesStartWithHtml(byte[] buf, int len) {
+        int offset = 0;
+        if (len >= 3 && (buf[0] & 0xFF) == 0xEF && (buf[1] & 0xFF) == 0xBB && (buf[2] & 0xFF) == 0xBF) {
+            offset = 3;
+        }
+        while (offset < len && (buf[offset] == ' ' || buf[offset] == '\t' || buf[offset] == '\n' || buf[offset] == '\r')) {
+            offset++;
+        }
+        return offset < len && buf[offset] == '<';
+    }
+
+    private static String buildNativeLiveProxyHref(String rawRef, URL baseUrl, String sid) {
+        String trimmed = rawRef != null ? rawRef.trim() : "";
+        if (trimmed.isEmpty() || trimmed.startsWith("data:") || trimmed.startsWith("blob:")) {
+            return trimmed;
+        }
+        try {
+            URL resolved = new URL(baseUrl, trimmed);
+            String proto = resolved.getProtocol().toLowerCase(Locale.ROOT);
+            if (!"http".equals(proto) && !"https".equals(proto)) {
+                return trimmed;
+            }
+            String encUrl = java.net.URLEncoder.encode(resolved.toString(), "UTF-8");
+            String encSid = java.net.URLEncoder.encode(sid != null ? sid : "default", "UTF-8");
+            return "/_native_live_proxy_?u=" + encUrl + "&sid=" + encSid;
+        } catch (Exception ignored) {
+            return trimmed;
+        }
+    }
+
+    private static String rewriteNativeM3u8Playlist(String content, URL finalBaseUrl, String sid) {
+        String[] lines = content.split("\\r?\\n");
+        StringBuilder sb = new StringBuilder(content.length() + 512);
+        for (int i = 0; i < lines.length; i++) {
+            String line = lines[i];
+            String trimmed = line.trim();
+            if (trimmed.isEmpty()) {
+                sb.append(line);
+            } else if (trimmed.startsWith("#")) {
+                if (trimmed.contains("URI=\"")) {
+                    Matcher m = M3U8_URI_ATTR_PATTERN.matcher(line);
+                    StringBuffer lineBuf = new StringBuffer();
+                    while (m.find()) {
+                        String proxied = buildNativeLiveProxyHref(m.group(1), finalBaseUrl, sid);
+                        m.appendReplacement(lineBuf, Matcher.quoteReplacement("URI=\"" + proxied + "\""));
+                    }
+                    m.appendTail(lineBuf);
+                    sb.append(lineBuf);
+                } else {
+                    sb.append(line);
+                }
+            } else {
+                sb.append(buildNativeLiveProxyHref(trimmed, finalBaseUrl, sid));
+            }
+            if (i < lines.length - 1) {
+                sb.append('\n');
+            }
+        }
+        return sb.toString();
+    }
+
+    private static boolean isLikelyNativeSegmentUrl(String rawUrl) {
+        if (rawUrl == null) return false;
+        try {
+            String path = new URL(rawUrl).getPath().toLowerCase(Locale.ROOT);
+            return path.endsWith(".ts") || path.endsWith(".m4s") || path.endsWith(".mp4") || path.endsWith(".aac") || path.endsWith(".key");
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    private static boolean isLikelyNativePlaylistUrl(String rawUrl) {
+        if (rawUrl == null) return false;
+        try {
+            String path = new URL(rawUrl).getPath().toLowerCase(Locale.ROOT);
+            return path.endsWith(".m3u8") || path.endsWith(".m3u") || path.contains("/live/");
+        } catch (Exception ignored) {
+            return rawUrl.toLowerCase(Locale.ROOT).contains(".m3u8");
+        }
+    }
+
+    private WebResourceResponse buildLiveProxyErrorResponse(int statusCode, String reason, String errorCode, int upstreamStatus) {
+        Map<String, String> headers = new HashMap<>();
+        headers.put("Cache-Control", "no-store, no-cache, must-revalidate");
+        headers.put("Access-Control-Allow-Origin", "*");
+        headers.put("Access-Control-Expose-Headers", "X-Live-Proxy-Error, X-Live-Proxy-Upstream-Status");
+        headers.put("X-Live-Proxy-Error", errorCode);
+        if (upstreamStatus > 0) {
+            headers.put("X-Live-Proxy-Upstream-Status", String.valueOf(upstreamStatus));
+        }
+        String json = "{\"error\":\"" + errorCode + "\",\"upstreamStatus\":" + upstreamStatus + "}";
+        return new WebResourceResponse(
+            "application/json",
+            "UTF-8",
+            statusCode,
+            reason,
+            headers,
+            new ByteArrayInputStream(json.getBytes(StandardCharsets.UTF_8))
+        );
+    }
+
+    private WebResourceResponse handleNativeLiveProxyRequest(WebResourceRequest request) {
+        Map<String, String> baseHeaders = new HashMap<>();
+        baseHeaders.put("Cache-Control", "no-store, no-cache, must-revalidate");
+        baseHeaders.put("Access-Control-Allow-Origin", "*");
+        baseHeaders.put("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS");
+        baseHeaders.put("Access-Control-Allow-Headers", "*");
+        baseHeaders.put("Access-Control-Expose-Headers", "X-Live-Proxy-Error, X-Live-Proxy-Upstream-Status");
+
+        if (request == null || request.getUrl() == null) {
+            return buildLiveProxyErrorResponse(400, "Bad Request", "invalid_url", 0);
+        }
+
+        if ("OPTIONS".equalsIgnoreCase(request.getMethod())) {
+            return new WebResourceResponse("text/plain", "UTF-8", 204, "No Content", baseHeaders, new ByteArrayInputStream(new byte[0]));
+        }
+
+        Uri reqUri = request.getUrl();
+        String targetUrlStr = reqUri.getQueryParameter("u");
+        String sid = reqUri.getQueryParameter("sid");
+        if (sid == null || sid.trim().isEmpty()) {
+            sid = "default";
+        } else {
+            sid = sid.trim();
+        }
+
+        if (targetUrlStr == null || (!targetUrlStr.startsWith("http://") && !targetUrlStr.startsWith("https://"))) {
+            return buildLiveProxyErrorResponse(400, "Bad Request", "invalid_url", 0);
+        }
+
+        if (!switchOrEnsureLiveSession(sid)) {
+            return buildLiveProxyErrorResponse(409, "Conflict", "session_superseded", 0);
+        }
+
+        boolean isSegment = isLikelyNativeSegmentUrl(targetUrlStr);
+        String pinnedUrl = null;
+        String pinnedCookie = null;
+        if (!isSegment) {
+            synchronized (liveProxyLock) {
+                if (sid.equals(activeLiveProxySid)) {
+                    pinnedUrl = pinnedLiveRedirects.get(targetUrlStr);
+                    pinnedCookie = pinnedLiveCookies.get(targetUrlStr);
+                }
+            }
+        }
+        boolean usedPinned = pinnedUrl != null && !pinnedUrl.isEmpty();
+        String effectiveTargetUrlStr = usedPinned ? pinnedUrl : targetUrlStr;
+
+        String[] userAgents = isSegment
+            ? new String[] { "IPTVSmarters/1.0" }
+            : new String[] {
+                "IPTVSmarters/1.0",
+                "VLC/3.0.18 LibVLC/3.0.18",
+                "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Mobile Safari/537.36"
+            };
+
+        HttpURLConnection finalConn = null;
+        URL finalUrl = null;
+        int finalStatus = 502;
+        boolean sawCloudflareBlock = false;
+
+        try {
+            for (int uaIdx = 0; uaIdx < userAgents.length; uaIdx++) {
+                String ua = userAgents[uaIdx];
+                URL currentUrl = new URL(effectiveTargetUrlStr);
+                Map<String, String> cookieJar = new HashMap<>();
+                if (usedPinned && pinnedCookie != null && !pinnedCookie.isEmpty()) {
+                    for (String part : pinnedCookie.split(";")) {
+                        int eq = part.indexOf('=');
+                        if (eq > 0) {
+                            cookieJar.put(part.substring(0, eq).trim(), part.substring(eq + 1).trim());
+                        }
+                    }
+                }
+                HttpURLConnection attemptConn = null;
+                int status = 502;
+
+                for (int hop = 0; hop <= 5; hop++) {
+                    if (activeLiveProxySid != null && !activeLiveProxySid.equals(sid)) {
+                        return buildLiveProxyErrorResponse(499, "Client Closed Request", "aborted", 0);
+                    }
+
+                    attemptConn = (HttpURLConnection) currentUrl.openConnection();
+                    finalConn = attemptConn;
+                    attemptConn.setInstanceFollowRedirects(false);
+                    attemptConn.setRequestMethod("GET");
+                    attemptConn.setConnectTimeout(12000);
+                    attemptConn.setReadTimeout(isSegment ? 25000 : 18000);
+                    attemptConn.setUseCaches(false);
+                    attemptConn.setRequestProperty("User-Agent", ua);
+                    attemptConn.setRequestProperty("Accept", "*/*");
+                    if (!cookieJar.isEmpty()) {
+                        StringBuilder cookieHeader = new StringBuilder();
+                        for (Map.Entry<String, String> entry : cookieJar.entrySet()) {
+                            if (cookieHeader.length() > 0) cookieHeader.append("; ");
+                            cookieHeader.append(entry.getKey()).append("=").append(entry.getValue());
+                        }
+                        attemptConn.setRequestProperty("Cookie", cookieHeader.toString());
+                    }
+
+                    if (!registerLiveConnection(sid, attemptConn)) {
+                        try {
+                            attemptConn.disconnect();
+                        } catch (Exception ignored) {}
+                        finalConn = null;
+                        return buildLiveProxyErrorResponse(499, "Client Closed Request", "aborted", 0);
+                    }
+                    status = attemptConn.getResponseCode();
+
+                    Map<String, List<String>> respHeaders = attemptConn.getHeaderFields();
+                    if (respHeaders != null) {
+                        for (Map.Entry<String, List<String>> hEntry : respHeaders.entrySet()) {
+                            if ("Set-Cookie".equalsIgnoreCase(hEntry.getKey()) && hEntry.getValue() != null) {
+                                for (String rawCookie : hEntry.getValue()) {
+                                    String pair = rawCookie.split(";")[0].trim();
+                                    int eq = pair.indexOf('=');
+                                    if (eq > 0) {
+                                        cookieJar.put(pair.substring(0, eq).trim(), pair.substring(eq + 1).trim());
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (status == 301 || status == 302 || status == 303 || status == 307 || status == 308) {
+                        String location = attemptConn.getHeaderField("Location");
+                        unregisterLiveConnection(attemptConn);
+                        try {
+                            attemptConn.disconnect();
+                        } catch (Exception ignored) {}
+                        attemptConn = null;
+                        finalConn = null;
+                        if (location == null || location.trim().isEmpty()) {
+                            break;
+                        }
+                        currentUrl = new URL(currentUrl, location.trim());
+                        continue;
+                    }
+
+                    break;
+                }
+
+                finalConn = attemptConn;
+                finalUrl = currentUrl;
+                finalStatus = status;
+
+                if (finalConn != null && status >= 200 && status < 300) {
+                    if (!isSegment && !currentUrl.toString().equals(targetUrlStr)) {
+                        StringBuilder cookieOut = new StringBuilder();
+                        for (Map.Entry<String, String> entry : cookieJar.entrySet()) {
+                            if (cookieOut.length() > 0) cookieOut.append("; ");
+                            cookieOut.append(entry.getKey()).append("=").append(entry.getValue());
+                        }
+                        synchronized (liveProxyLock) {
+                            if (sid.equals(activeLiveProxySid)) {
+                                pinnedLiveRedirects.put(targetUrlStr, currentUrl.toString());
+                                if (cookieOut.length() > 0) {
+                                    pinnedLiveCookies.put(targetUrlStr, cookieOut.toString());
+                                }
+                            }
+                        }
+                    }
+                    break;
+                }
+
+                // Se o edge fixado expirou (401/403/404/410), limpa fixação e resolve a URL original uma vez
+                if (usedPinned && (status == 401 || status == 403 || status == 404 || status == 410)) {
+                    if (finalConn != null) {
+                        unregisterLiveConnection(finalConn);
+                        try {
+                            finalConn.disconnect();
+                        } catch (Exception ignored) {}
+                        finalConn = null;
+                    }
+                    synchronized (liveProxyLock) {
+                        pinnedLiveRedirects.remove(targetUrlStr);
+                        pinnedLiveCookies.remove(targetUrlStr);
+                    }
+                    usedPinned = false;
+                    effectiveTargetUrlStr = targetUrlStr;
+                    pinnedCookie = null;
+                    uaIdx--;
+                    continue;
+                }
+
+                boolean hasCfRay = finalConn != null && finalConn.getHeaderField("cf-ray") != null;
+                String ct = finalConn != null && finalConn.getContentType() != null
+                    ? finalConn.getContentType().toLowerCase(Locale.ROOT)
+                    : "";
+
+                if (status == 403 && (hasCfRay || ct.contains("text/html"))) {
+                    sawCloudflareBlock = true;
+                    if (finalConn != null) {
+                        unregisterLiveConnection(finalConn);
+                        try {
+                            finalConn.disconnect();
+                        } catch (Exception ignored) {}
+                        finalConn = null;
+                    }
+                    if (uaIdx < userAgents.length - 1) {
+                        continue;
+                    }
+                    break;
+                }
+
+                break;
+            }
+
+            if (finalConn == null || finalUrl == null) {
+                return buildLiveProxyErrorResponse(
+                    sawCloudflareBlock ? 403 : 502,
+                    sawCloudflareBlock ? "Forbidden" : "Bad Gateway",
+                    sawCloudflareBlock ? "cloudflare_blocked" : "upstream_unreachable",
+                    finalStatus
+                );
+            }
+
+            if (finalStatus < 200 || finalStatus >= 300) {
+                unregisterLiveConnection(finalConn);
+                try {
+                    finalConn.disconnect();
+                } catch (Exception ignored) {}
+
+                String errCode = "upstream_error";
+                int outStatus = 502;
+                if (sawCloudflareBlock) {
+                    errCode = "cloudflare_blocked";
+                    outStatus = 403;
+                } else if (finalStatus == 401 || finalStatus == 403 || finalStatus == 429 || finalStatus == 509) {
+                    errCode = "upstream_auth";
+                    outStatus = finalStatus == 401 ? 401 : (finalStatus == 429 ? 429 : 403);
+                } else if (finalStatus == 404 || finalStatus == 410) {
+                    errCode = "upstream_not_found";
+                    outStatus = 404;
+                } else if (finalStatus >= 520 && finalStatus <= 526) {
+                    errCode = "cloudflare_origin";
+                    outStatus = 502;
+                } else {
+                    errCode = "upstream_unreachable";
+                    outStatus = 502;
+                }
+                return buildLiveProxyErrorResponse(outStatus, "Upstream Error", errCode, finalStatus);
+            }
+
+            String rawContentType = finalConn.getContentType();
+            String lowerCt = rawContentType != null ? rawContentType.toLowerCase(Locale.ROOT) : "";
+            boolean ctSaysPlaylist = lowerCt.contains("mpegurl") || lowerCt.contains("x-mpegurl");
+
+            PushbackInputStream pbIn = new PushbackInputStream(finalConn.getInputStream(), 64);
+            byte[] peekBuf = new byte[32];
+            int peekLen = 0;
+            while (peekLen < 16) {
+                int r = pbIn.read(peekBuf, peekLen, peekBuf.length - peekLen);
+                if (r == -1) break;
+                peekLen += r;
+            }
+
+            if (peekLen <= 0) {
+                unregisterLiveConnection(finalConn);
+                try {
+                    pbIn.close();
+                } catch (Exception ignored) {}
+                try {
+                    finalConn.disconnect();
+                } catch (Exception ignored) {}
+                return buildLiveProxyErrorResponse(502, "Bad Gateway", "upstream_empty", 200);
+            }
+
+            pbIn.unread(peekBuf, 0, peekLen);
+
+            boolean isPlaylist = ctSaysPlaylist || (!isSegment && nativeBytesStartWithExtM3u(peekBuf, peekLen));
+
+            if (!isPlaylist && !isSegment && isLikelyNativePlaylistUrl(targetUrlStr)
+                && (lowerCt.contains("text/html") || nativeBytesStartWithHtml(peekBuf, peekLen))) {
+                boolean hasCfRay = finalConn.getHeaderField("cf-ray") != null;
+                unregisterLiveConnection(finalConn);
+                try {
+                    pbIn.close();
+                } catch (Exception ignored) {}
+                try {
+                    finalConn.disconnect();
+                } catch (Exception ignored) {}
+                return buildLiveProxyErrorResponse(
+                    hasCfRay ? 403 : 502,
+                    hasCfRay ? "Forbidden" : "Bad Gateway",
+                    hasCfRay ? "cloudflare_blocked" : "upstream_html",
+                    200
+                );
+            }
+
+            if (isPlaylist) {
+                ByteArrayOutputStream baos = new ByteArrayOutputStream();
+                byte[] buf = new byte[8192];
+                int read;
+                int maxBytes = 2 * 1024 * 1024;
+                try {
+                    while ((read = pbIn.read(buf)) != -1) {
+                        baos.write(buf, 0, read);
+                        if (baos.size() >= maxBytes) break;
+                    }
+                } finally {
+                    unregisterLiveConnection(finalConn);
+                    try {
+                        pbIn.close();
+                    } catch (Exception ignored) {}
+                    try {
+                        finalConn.disconnect();
+                    } catch (Exception ignored) {}
+                }
+
+                String rawPlaylist = new String(baos.toByteArray(), StandardCharsets.UTF_8);
+                String rewritten = rewriteNativeM3u8Playlist(rawPlaylist, finalUrl, sid);
+                byte[] outBytes = rewritten.getBytes(StandardCharsets.UTF_8);
+                baseHeaders.put("Content-Type", "application/vnd.apple.mpegurl; charset=utf-8");
+                baseHeaders.put("Content-Length", String.valueOf(outBytes.length));
+                return new WebResourceResponse(
+                    "application/vnd.apple.mpegurl",
+                    "UTF-8",
+                    200,
+                    "OK",
+                    baseHeaders,
+                    new ByteArrayInputStream(outBytes)
+                );
+            }
+
+            // Streaming binário direto para segmentos (.ts, .m4s, chaves AES) sem bufferizar em RAM
+            String mimeType = "video/mp2t";
+            if (rawContentType != null && !rawContentType.trim().isEmpty() && !lowerCt.contains("text/html")) {
+                mimeType = rawContentType.split(";")[0].trim();
+            }
+            String contentLength = finalConn.getHeaderField("Content-Length");
+            String contentEncoding = finalConn.getHeaderField("Content-Encoding");
+            if (contentLength != null && (contentEncoding == null || contentEncoding.trim().isEmpty())) {
+                baseHeaders.put("Content-Length", contentLength.trim());
+            }
+            baseHeaders.put("Content-Type", mimeType);
+
+            final HttpURLConnection connToClose = finalConn;
+            InputStream streamingBody = new InputStream() {
+                private volatile boolean closed = false;
+
+                @Override
+                public int read() throws IOException {
+                    return pbIn.read();
+                }
+
+                @Override
+                public int read(byte[] b, int off, int len) throws IOException {
+                    return pbIn.read(b, off, len);
+                }
+
+                @Override
+                public void close() throws IOException {
+                    if (closed) return;
+                    closed = true;
+                    unregisterLiveConnection(connToClose);
+                    try {
+                        pbIn.close();
+                    } catch (Exception ignored) {}
+                    try {
+                        connToClose.disconnect();
+                    } catch (Exception ignored) {}
+                }
+            };
+
+            return new WebResourceResponse(mimeType, null, 200, "OK", baseHeaders, streamingBody);
+        } catch (Exception e) {
+            if (finalConn != null) {
+                unregisterLiveConnection(finalConn);
+                try {
+                    finalConn.disconnect();
+                } catch (Exception ignored) {}
+            }
+            if (activeLiveProxySid != null && !activeLiveProxySid.equals(sid)) {
+                return buildLiveProxyErrorResponse(499, "Client Closed Request", "aborted", 0);
+            }
+            return buildLiveProxyErrorResponse(502, "Bad Gateway", "upstream_unreachable", finalStatus);
+        }
     }
 
     private WebResourceResponse serveLocalVideoFile(WebResourceRequest request, File videoFile) {
@@ -1214,6 +1827,7 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     public void onDestroy() {
+        stopLiveProxyInternal(null);
         super.onDestroy();
         try {
             applyCutoutFullscreen(false);

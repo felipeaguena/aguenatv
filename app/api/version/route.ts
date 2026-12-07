@@ -10,15 +10,15 @@ export interface AppVersionInfo {
 }
 
 export async function GET() {
-  let latestVersion = '0.3.1';
+  let latestVersion = '0.3.2';
   let apkDownloadUrl = 'https://github.com/felipeaguena/aguenatv/releases';
   let changelog = [
-    "Transição instantânea entre capítulos e episódios sem recarregar a página (History API nativa)",
-    "Player de vídeo com troca suave de mídia contínua sem tela preta ou destruição do DOM",
-    "Rolagem automática inteligente para o player ao selecionar capítulos na lista",
-    "Scroll-to-top imediato padronizado em todas as rotas e navegações do sistema",
-    "Otimização de consumo no servidor com 100% de redução de requisições desnecessárias na reprodução"
-];
+    'Correção completa dos canais de TV ao vivo na Web, APK Mobile e APK TV/Tablet',
+    'Proxy HLS nativo no APK e streaming same-origin na Web com proteção rigorosa de 1 conexão ativa',
+    'Fixação de servidor edge por sessão, encerramento automático ao trocar de canal/aba e debounce de zapping',
+    'Correção de marcação automática de assistidos (2 min finais, pular encerramento e próximo capítulo)',
+    'Correção do toque duplo para tela cheia no APK Android e estabilidade do proxy IPTV no Next.js 16.4+',
+  ];
 
   try {
     const ghRes = await fetch('https://api.github.com/repos/felipeaguena/aguenatv/releases/latest', {
@@ -33,7 +33,9 @@ export async function GET() {
       if (data.tag_name) {
         latestVersion = data.tag_name.replace(/^v/, '');
       }
-      const apkAsset = data.assets?.find((a: any) => a.name?.endsWith('.apk'));
+      const apkAsset = data.assets?.find((a: { name?: string; browser_download_url?: string }) =>
+        a.name?.endsWith('.apk')
+      );
       if (apkAsset?.browser_download_url) {
         apkDownloadUrl = apkAsset.browser_download_url;
       } else if (data.html_url) {
@@ -53,9 +55,9 @@ export async function GET() {
   }
 
   const versionData: AppVersionInfo = {
-    currentVersion: '0.3.1',
+    currentVersion: '0.3.2',
     latestVersion,
-    releaseDate: '2026-11-04',
+    releaseDate: '2026-12-06',
     apkDownloadUrl,
     githubUrl: 'https://github.com/felipeaguena/aguenatv',
     changelog,
