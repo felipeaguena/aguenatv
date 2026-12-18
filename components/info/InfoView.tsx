@@ -48,6 +48,7 @@ import { useFavorites } from '@/hooks/useFavorites';
 import { useWatched } from '@/hooks/useWatched';
 import { cleanCategoryName } from '@/lib/stream-utils';
 import { getSmartRelatedStreams } from '@/lib/related-recommendations';
+import { registerStreamAliases } from '@/lib/search-index';
 import {
   downloadVideoForOffline,
   deleteOfflineDownload,
@@ -339,6 +340,15 @@ export default function InfoView({ type, id }: InfoViewProps) {
           const data: EnrichedMetadata = await res.json();
           if (data.source !== 'none') {
             setEnrichedMetadata(data);
+            // Indexa todos os nomes em outros idiomas no banco local de busca (ocultos visualmente)
+            registerStreamAliases(item!.stream_type, item!.stream_id, [
+              data.title,
+              data.titlePortuguese,
+              data.titleEnglish,
+              data.titleRomanized,
+              data.originalTitle,
+              ...(data.aliases || []),
+            ]);
           }
         }
       } catch (err) {

@@ -59,6 +59,8 @@ import {
   SkipTimesData,
 } from '@/lib/types';
 import { getWatchUrl, getInfoUrl, getRouteType } from '@/lib/routes';
+import { registerStreamAliases } from '@/lib/search-index';
+import { getSmartRelatedStreams } from '@/lib/related-recommendations';
 import {
   buildSortedSeasonList,
   getDefaultSeason,
@@ -533,6 +535,7 @@ export default function WatchView({ type, id }: WatchViewProps) {
     let isMounted = true;
     async function loadMetadataAndSuggestions() {
       // 1. Busca metadados enriquecidos (TV ao Vivo usa estritamente dados da lista IPTV, sem TMDb)
+      let loadedGenres: string[] = [];
       if (item!.stream_type === 'live') {
         if (isMounted) setEnrichedMetadata(null);
       } else {
@@ -544,6 +547,15 @@ export default function WatchView({ type, id }: WatchViewProps) {
             const data: EnrichedMetadata = await res.json();
             if (data.source !== 'none') {
               if (isMounted) setEnrichedMetadata(data);
+              loadedGenres = data.genres || [];
+              registerStreamAliases(item!.stream_type, item!.stream_id, [
+                data.title,
+                data.titlePortuguese,
+                data.titleEnglish,
+                data.titleRomanized,
+                data.originalTitle,
+                ...(data.aliases || []),
+              ]);
             }
           }
         } catch (err) {
@@ -551,38 +563,15 @@ export default function WatchView({ type, id }: WatchViewProps) {
         }
       }
 
-      // 2. Busca sugestões no banco local Dexie com base na categoria e estilo
+      // 2. Busca sugestões inteligentes no banco local Dexie (franquia, gênero, tendência e variedade)
       if (localDB) {
         try {
-          let list: BaseStreamItem[] = [];
+          const sameTypeAll = (await localDB.streams
+            .where('stream_type')
+            .equals(item!.stream_type)
+            .toArray()) as unknown as BaseStreamItem[];
 
-          // Sugestões da mesma categoria
-          if (item!.category_id) {
-            const sameCat = await localDB.streams
-              .where('category_id')
-              .equals(item!.category_id)
-              .filter((s) => s.stream_id !== item!.stream_id && s.stream_type === item!.stream_type)
-              .limit(18)
-              .toArray();
-            list = sameCat as unknown as BaseStreamItem[];
-          }
-
-          // Se tiver poucos itens, busca itens do mesmo tipo
-          if (list.length < 12) {
-            const more = await localDB.streams
-              .where('stream_type')
-              .equals(item!.stream_type)
-              .filter((s) => s.stream_id !== item!.stream_id)
-              .limit(18)
-              .toArray();
-
-            const existing = new Set(list.map((l) => l.stream_id));
-            for (const m of more) {
-              if (!existing.has(m.stream_id)) {
-                list.push(m as unknown as BaseStreamItem);
-              }
-            }
-          }
+          const list = getSmartRelatedStreams(item!, sameTypeAll, loadedGenres, 18);
 
           // Se for série, inclui também filmes recomendados para diversificar opções
           if (item!.stream_type === 'series') {
