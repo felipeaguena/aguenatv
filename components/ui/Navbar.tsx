@@ -47,9 +47,13 @@ export default function Navbar() {
   const [searchResults, setSearchResults] = useState<BaseStreamItem[]>([]);
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [isSearching, setIsSearching] = useState(false);
+  const [isSearchFocused, setIsSearchFocused] = useState(false);
   const searchRef = useRef<HTMLDivElement>(null);
   const searchTimerRef = useRef<NodeJS.Timeout | null>(null);
   const searchIdRef = useRef(0);
+  const searchQueryRef = useRef('');
+  const isSearchOpenRef = useRef(false);
+  const handleSearchChangeRef = useRef<(val: string, immediate?: boolean) => void>(() => {});
   const [isNative, setIsNative] = useState(false);
   const [installedVersion, setInstalledVersion] = useState<string>('0.3.2');
 
@@ -163,23 +167,80 @@ export default function Navbar() {
     return () => document.removeEventListener('mousedown', handleClickOutsideProfile);
   }, []);
 
-  // Sincroniza qualquer texto inserido no input (colar, área de transferência Android/Gboard, autofill, ditado)
-  const syncFromInputDom = (immediate = true) => {
-    const domVal = searchInputRef.current?.value ?? '';
-    const sanitized = domVal.replace(/[\u200B-\u200D\uFEFF]/g, '').replace(/[\r\n]+/g, ' ');
-    if (sanitized !== searchQuery) {
-      handleSearchChange(sanitized, immediate);
-    } else if (sanitized.trim() && !isSearchOpen) {
-      handleSearchChange(sanitized, immediate);
+  // Mantém refs sincronizadas para leitura sem stale closures nos listeners nativos do WebView Android
+  useEffect(() => {
+    searchQueryRef.current = searchQuery;
+  }, [searchQuery]);
+
+  useEffect(() => {
+    isSearchOpenRef.current = isSearchOpen;
+  }, [isSearchOpen]);
+
+  // Listeners nativos no elemento <input> + observador leve enquanto focado.
+  // Essencial para Android WebView / APK (Gboard, Samsung Clipboard, ditado, autofill),
+  // onde o IME pode inserir texto diretamente em input.value sem disparar React onChange/onPaste.
+  useEffect(() => {
+    const input = searchInputRef.current;
+    if (!input) return;
+
+    const syncDomValue = (immediate = true, forceOpenIfNonEmpty = false) => {
+      const rawDom = input.value ?? '';
+      const sanitized = rawDom.replace(/[\u200B-\u200D\uFEFF]/g, '').replace(/[\r\n]+/g, ' ');
+      if (sanitized !== searchQueryRef.current) {
+        if (sanitized !== rawDom) {
+          input.value = sanitized;
+        }
+        handleSearchChangeRef.current(sanitized, immediate);
+      } else if (forceOpenIfNonEmpty && sanitized.trim() && !isSearchOpenRef.current) {
+        handleSearchChangeRef.current(sanitized, true);
+      }
+    };
+
+    const onNativeImmediate = () => {
+      syncDomValue(true, true);
+      setTimeout(() => syncDomValue(true, true), 30);
+      setTimeout(() => syncDomValue(true, true), 120);
+    };
+
+    const onNativeInput = () => {
+      syncDomValue(false, true);
+    };
+
+    input.addEventListener('input', onNativeInput);
+    input.addEventListener('textInput', onNativeImmediate as EventListener);
+    input.addEventListener('beforeinput', onNativeImmediate as EventListener);
+    input.addEventListener('compositionupdate', onNativeImmediate);
+    input.addEventListener('compositionend', onNativeImmediate);
+    input.addEventListener('paste', onNativeImmediate);
+    input.addEventListener('change', onNativeImmediate);
+
+    let pollId: ReturnType<typeof setInterval> | null = null;
+    if (isSearchFocused) {
+      pollId = setInterval(() => {
+        syncDomValue(true, false);
+      }, 120);
     }
-  };
+
+    return () => {
+      input.removeEventListener('input', onNativeInput);
+      input.removeEventListener('textInput', onNativeImmediate as EventListener);
+      input.removeEventListener('beforeinput', onNativeImmediate as EventListener);
+      input.removeEventListener('compositionupdate', onNativeImmediate);
+      input.removeEventListener('compositionend', onNativeImmediate);
+      input.removeEventListener('paste', onNativeImmediate);
+      input.removeEventListener('change', onNativeImmediate);
+      if (pollId) clearInterval(pollId);
+    };
+  }, [isSearchFocused]);
 
   // Execução da busca com debounce inteligente de 180ms (ou imediato ao colar) e cancelamento de buscas antigas
   const handleSearchChange = (val: string, immediate = false) => {
     const sanitized = val.replace(/[\u200B-\u200D\uFEFF]/g, '').replace(/[\r\n]+/g, ' ');
+    searchQueryRef.current = sanitized;
     setSearchQuery(sanitized);
     if (!sanitized.trim()) {
       setSearchResults([]);
+      isSearchOpenRef.current = false;
       setIsSearchOpen(false);
       setIsSearching(false);
       if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
@@ -187,6 +248,7 @@ export default function Navbar() {
     }
 
     ensureSearchDataLoaded();
+    isSearchOpenRef.current = true;
     setIsSearchOpen(true);
     setIsSearching(true);
 
@@ -221,15 +283,23 @@ export default function Navbar() {
     }
   };
 
+  handleSearchChangeRef.current = handleSearchChange;
+
   const handleSelectSearchResult = (item: BaseStreamItem) => {
+    isSearchOpenRef.current = false;
     setIsSearchOpen(false);
+    searchQueryRef.current = '';
     setSearchQuery('');
+    if (searchInputRef.current) searchInputRef.current.value = '';
     router.push(getInfoUrl(item.stream_type, item.stream_id));
   };
 
   const handleClearSearch = () => {
+    searchQueryRef.current = '';
     setSearchQuery('');
+    if (searchInputRef.current) searchInputRef.current.value = '';
     setSearchResults([]);
+    isSearchOpenRef.current = false;
     setIsSearchOpen(false);
     setIsSearching(false);
     if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
@@ -237,10 +307,12 @@ export default function Navbar() {
   };
 
   const handleSearchAll = () => {
-    if (!searchQuery.trim()) return;
+    const effectiveQuery = (searchInputRef.current?.value || searchQueryRef.current || searchQuery).trim();
+    if (!effectiveQuery) return;
+    isSearchOpenRef.current = false;
     setIsSearchOpen(false);
     searchInputRef.current?.blur();
-    router.push(`/search?q=${encodeURIComponent(searchQuery.trim())}`);
+    router.push(`/search?q=${encodeURIComponent(effectiveQuery)}`);
   };
 
   const handleLogout = async () => {
@@ -354,40 +426,30 @@ export default function Navbar() {
               placeholder="Buscar canal, filme ou série..."
               value={searchQuery}
               onChange={(e) => handleSearchChange(e.target.value)}
-              onInput={(e) => {
+              onKeyUp={(e) => {
                 const val = (e.currentTarget as HTMLInputElement).value;
-                if (val !== searchQuery) {
-                  handleSearchChange(val, false);
-                }
-              }}
-              onCompositionEnd={(e) => {
-                handleSearchChange((e.currentTarget as HTMLInputElement).value, true);
-              }}
-              onPaste={(e) => {
-                const pasted = e.clipboardData?.getData('text') || '';
-                if (pasted) {
-                  e.preventDefault();
-                  const input = e.currentTarget;
-                  const start = input.selectionStart ?? searchQuery.length;
-                  const end = input.selectionEnd ?? searchQuery.length;
-                  const nextValue =
-                    searchQuery.slice(0, start) + pasted + searchQuery.slice(end);
-                  handleSearchChange(nextValue, true);
-                } else {
-                  // Fallback para área de transferência nativa (Android/Gboard/WebView) onde clipboardData pode vir vazio
-                  setTimeout(() => syncFromInputDom(true), 0);
-                  setTimeout(() => syncFromInputDom(true), 60);
+                if (val !== searchQueryRef.current) {
+                  handleSearchChange(val, true);
                 }
               }}
               onDrop={() => {
-                setTimeout(() => syncFromInputDom(true), 0);
+                setTimeout(() => {
+                  const val = searchInputRef.current?.value ?? '';
+                  if (val !== searchQueryRef.current) {
+                    handleSearchChange(val, true);
+                  }
+                }, 0);
               }}
               onFocus={() => {
+                setIsSearchFocused(true);
                 ensureSearchDataLoaded();
-                const currentVal = searchInputRef.current?.value || searchQuery;
+                const currentVal = searchInputRef.current?.value || searchQueryRef.current;
                 if (currentVal.trim()) {
                   handleSearchChange(currentVal, true);
                 }
+              }}
+              onBlur={() => {
+                setIsSearchFocused(false);
               }}
               onMouseEnter={() => {
                 ensureSearchDataLoaded();
