@@ -67,7 +67,7 @@ export default function ContinueWatchingSection() {
   };
 
   return (
-    <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-4">
+    <section className="max-w-7xl mx-auto px-4 sm:px-3 lg:px-2 space-y-4">
       {/* Cabeçalho da Seção com Título e Botões de Scroll Netflix */}
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2.5">

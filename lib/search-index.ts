@@ -14,6 +14,8 @@ let preloadPromise: Promise<SearchItemEntry[]> | null = null;
 
 export function normalizeSearchText(str: string): string {
   return str
+    .replace(/[\u200B-\u200D\uFEFF]/g, '')
+    .replace(/\u00A0/g, ' ')
     .toLowerCase()
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')

@@ -121,7 +121,7 @@ export default function HomePage() {
 
       {/* Se não houver dados no IndexedDB ainda */}
       {!hasData && (
-        <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+        <section className="max-w-7xl mx-auto px-4 sm:px-3 lg:px-2">
           <div className="p-8 rounded-3xl bg-[#13141b] border border-white/10 text-center space-y-4 shadow-xl">
             <div className="w-12 h-12 rounded-2xl bg-violet-600/20 text-violet-400 border border-violet-500/30 flex items-center justify-center mx-auto">
               <RotateCw className="w-6 h-6 animate-spin" />
@@ -142,7 +142,7 @@ export default function HomePage() {
 
       {/* 3. Meus Favoritos (se houver) - Grid de 6 colunas no desktop com os últimos 12 títulos */}
       {mounted && favorites.length > 0 && (
-        <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-4">
+        <section className="max-w-7xl mx-auto px-4 sm:px-3 lg:px-2 space-y-4">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
               <Heart className="w-5 h-5 text-rose-500 fill-rose-500" />
@@ -179,7 +179,7 @@ export default function HomePage() {
 
       {/* 4. Últimos Updates de Filmes (Apenas 4K ou Dublados, sem [L]) - Grid de 6 colunas no desktop (12 itens) */}
       {recentMovies.length > 0 && (
-        <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-4">
+        <section className="max-w-7xl mx-auto px-4 sm:px-3 lg:px-2 space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <div className="flex items-center gap-2.5">
               <div className="w-8 h-8 rounded-xl bg-violet-600/20 text-violet-400 border border-violet-500/30 flex items-center justify-center">
@@ -219,7 +219,7 @@ export default function HomePage() {
 
       {/* 6. ÚLTIMOS UPDATES DE SÉRIES (No final da página inicial) - Grid de 6 colunas no desktop (12 itens) */}
       {recentSeries.length > 0 && (
-        <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-4">
+        <section className="max-w-7xl mx-auto px-4 sm:px-3 lg:px-2 space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <div className="flex items-center gap-2.5">
               <div className="w-8 h-8 rounded-xl bg-violet-600/20 text-violet-400 border border-violet-500/30 flex items-center justify-center">

@@ -163,10 +163,11 @@ export default function Navbar() {
     return () => document.removeEventListener('mousedown', handleClickOutsideProfile);
   }, []);
 
-  // Execução da busca com debounce inteligente de 180ms e cancelamento de buscas antigas
-  const handleSearchChange = (val: string) => {
-    setSearchQuery(val);
-    if (!val.trim()) {
+  // Execução da busca com debounce inteligente de 180ms (ou imediato ao colar) e cancelamento de buscas antigas
+  const handleSearchChange = (val: string, immediate = false) => {
+    const sanitized = val.replace(/[\u200B-\u200D\uFEFF]/g, '').replace(/[\r\n]+/g, ' ');
+    setSearchQuery(sanitized);
+    if (!sanitized.trim()) {
       setSearchResults([]);
       setIsSearchOpen(false);
       setIsSearching(false);
@@ -174,6 +175,7 @@ export default function Navbar() {
       return;
     }
 
+    ensureSearchDataLoaded();
     setIsSearchOpen(true);
     setIsSearching(true);
 
@@ -183,10 +185,9 @@ export default function Navbar() {
 
     const currentSearchId = ++searchIdRef.current;
 
-    // Aguarda 180ms após o usuário parar de teclar para rodar a busca instantânea em memória (< 1ms)
-    searchTimerRef.current = setTimeout(async () => {
+    const runSearch = async () => {
       try {
-        const results = await searchStreams(val, 5);
+        const results = await searchStreams(sanitized, 5);
         if (searchIdRef.current === currentSearchId) {
           setSearchResults(results);
         }
@@ -199,7 +200,14 @@ export default function Navbar() {
           setIsSearching(false);
         }
       }
-    }, 180);
+    };
+
+    if (immediate) {
+      runSearch();
+    } else {
+      // Aguarda 180ms após o usuário parar de teclar para rodar a busca instantânea em memória (< 1ms)
+      searchTimerRef.current = setTimeout(runSearch, 180);
+    }
   };
 
   const handleSelectSearchResult = (item: BaseStreamItem) => {
@@ -267,7 +275,7 @@ export default function Navbar() {
 
   return (
     <header className="sticky top-0 w-full glass-nav z-[9999]">
-      <div className="w-full px-3 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-2 sm:gap-4">
+      <div className="w-full px-3 sm:px-4 lg:px-4 h-16 lg:h-12 flex items-center justify-between gap-2 sm:gap-4">
         {/* Lado Esquerdo: Hamburger Mobile + Logo + Links alinhados com o Logo (Desktop) */}
         <div className="flex items-center gap-1.5 sm:gap-5 shrink-0">
           <button
@@ -335,6 +343,17 @@ export default function Navbar() {
               placeholder="Buscar canal, filme ou série..."
               value={searchQuery}
               onChange={(e) => handleSearchChange(e.target.value)}
+              onPaste={(e) => {
+                const pasted = e.clipboardData?.getData('text') || '';
+                if (!pasted) return;
+                e.preventDefault();
+                const input = e.currentTarget;
+                const start = input.selectionStart ?? searchQuery.length;
+                const end = input.selectionEnd ?? searchQuery.length;
+                const nextValue =
+                  searchQuery.slice(0, start) + pasted + searchQuery.slice(end);
+                handleSearchChange(nextValue, true);
+              }}
               onFocus={() => {
                 ensureSearchDataLoaded();
                 if (searchQuery.trim()) setIsSearchOpen(true);
@@ -342,7 +361,7 @@ export default function Navbar() {
               onMouseEnter={() => {
                 ensureSearchDataLoaded();
               }}
-              className={`w-full bg-[#13141b]/90 border border-white/10 hover:border-violet-500/40 focus:border-violet-500 text-xs text-white rounded-xl pl-9 py-2 focus:outline-none transition-all placeholder:text-neutral-500 ${
+              className={`w-full bg-[#13141b]/90 border border-white/10 hover:border-violet-500/40 focus:border-violet-500 text-xs text-white rounded-xl pl-9 py-2 lg:py-1.5 focus:outline-none transition-all placeholder:text-neutral-500 ${
                 searchQuery.length > 0 ? 'pr-[4.25rem]' : 'pr-3 sm:pr-14'
               }`}
             />
@@ -485,7 +504,7 @@ export default function Navbar() {
             <button
               type="button"
               onClick={() => setIsProfileDropdownOpen((prev) => !prev)}
-              className="w-9 h-9 rounded-full overflow-hidden p-0 border-0 bg-gradient-to-tr from-violet-600 to-indigo-500 flex items-center justify-center text-white font-extrabold text-xs shadow-md shadow-violet-600/30 hover:scale-105 active:scale-95 transition-transform cursor-pointer select-none focus:outline-none"
+              className="w-9 h-9 lg:w-8 lg:h-8 rounded-full overflow-hidden p-0 border-0 bg-gradient-to-tr from-violet-600 to-indigo-500 flex items-center justify-center text-white font-extrabold text-xs shadow-md shadow-violet-600/30 hover:scale-105 active:scale-95 transition-transform cursor-pointer select-none focus:outline-none"
               aria-label={currentUser?.displayName || 'Minha Conta'}
               aria-expanded={isProfileDropdownOpen}
               aria-haspopup="true"

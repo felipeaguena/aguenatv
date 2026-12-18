@@ -23,7 +23,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           <PullToRefresh />
         </Suspense>
         <OfflineBanner />
-        <Suspense fallback={<header className="h-16 w-full glass-nav sticky top-0 z-[9999]" />}>
+        <Suspense fallback={<header className="h-16 lg:h-12 w-full glass-nav sticky top-0 z-[9999]" />}>
           <Navbar />
         </Suspense>
         <Suspense

@@ -318,7 +318,7 @@ function PersonView({ id, initialName }: { id: string; initialName: string }) {
 
   if (loading) {
     return (
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12 space-y-8 animate-pulse">
+      <div className="max-w-7xl mx-auto px-4 sm:px-3 lg:px-2 py-12 space-y-8 animate-pulse">
         <div className="flex items-center gap-4">
           <div className="w-10 h-10 rounded-full bg-white/5" />
           <div className="h-6 w-48 bg-white/5 rounded-lg" />
@@ -365,7 +365,7 @@ function PersonView({ id, initialName }: { id: string; initialName: string }) {
     <div className="min-h-screen bg-[#0d0e15] text-neutral-100 pb-20 space-y-10">
       {/* 1. Barra de Navegação Superior / Breadcrumb */}
       <div className="border-b border-white/5 bg-[#10111a]/80 backdrop-blur-md sticky top-0 z-30">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-14 flex items-center justify-between">
+        <div className="max-w-7xl mx-auto px-4 sm:px-3 lg:px-2 h-14 flex items-center justify-between">
           <button
             onClick={() => router.back()}
             className="flex items-center gap-2 text-xs font-semibold text-neutral-300 hover:text-white transition px-3 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 cursor-pointer"
@@ -384,7 +384,7 @@ function PersonView({ id, initialName }: { id: string; initialName: string }) {
         </div>
       </div>
 
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-12">
+      <div className="max-w-7xl mx-auto px-4 sm:px-3 lg:px-2 space-y-12">
         {/* 2. Seção Hero / Perfil do Artista */}
         <section className="relative overflow-hidden rounded-3xl bg-[#13141b] border border-white/5 p-6 sm:p-8 shadow-2xl">
           <div className="flex flex-col md:flex-row gap-6 sm:gap-8 items-center md:items-start relative z-10">

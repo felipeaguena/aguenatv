@@ -232,7 +232,7 @@ function SearchContent() {
   }, [results]);
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8 min-h-[80vh]">
+    <div className="max-w-7xl mx-auto px-4 sm:px-3 lg:px-2 py-6 lg:py-3 space-y-8 min-h-[80vh]">
       {/* 1. Barra de Busca Superior com visual Miruro OLED */}
       <div className="relative max-w-3xl mx-auto">
         <form onSubmit={handleSearchSubmit} className="relative">

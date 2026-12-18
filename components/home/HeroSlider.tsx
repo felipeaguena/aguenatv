@@ -139,7 +139,7 @@ export default function HeroSlider({ items, onSyncClick }: HeroSliderProps) {
       </div>
 
       {/* Conteúdo Principal do Slide */}
-      <div className="relative max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-16 sm:pt-20 pb-10 sm:pb-14 w-full z-10 flex flex-col items-start gap-4">
+      <div className="relative max-w-7xl mx-auto px-4 sm:px-3 lg:px-2 pt-16 sm:pt-20 pb-10 sm:pb-14 w-full z-10 flex flex-col items-start gap-4">
         {/* Badges de Identificação e Categoria */}
         <div className="flex flex-wrap items-center gap-2">
           <span className="px-2.5 py-1 rounded-lg text-[10px] font-extrabold uppercase tracking-wider bg-violet-600 text-white shadow-lg shadow-violet-600/30 flex items-center gap-1.5">

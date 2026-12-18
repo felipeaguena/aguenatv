@@ -843,7 +843,7 @@ export default function InfoView({ type, id }: InfoViewProps) {
     <div className="space-y-10 pb-16">
       {/* Aviso de Modo Offline no Topo */}
       {isOffline && (
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-4">
+        <div className="max-w-7xl mx-auto px-4 sm:px-3 lg:px-2 pt-4">
           <div className="p-3 rounded-2xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-between gap-3 text-xs text-amber-200">
             <div className="flex items-center gap-2">
               <WifiOff className="w-4 h-4 text-amber-400 shrink-0" />
@@ -878,7 +878,7 @@ export default function InfoView({ type, id }: InfoViewProps) {
 
         {/* Botão Voltar integrado ao container principal (estilo WatchView) */}
         <div className="absolute top-6 inset-x-0 z-20 pointer-events-none">
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="max-w-7xl mx-auto px-4 sm:px-3 lg:px-2">
             <button
               onClick={handleBack}
               className="pointer-events-auto p-2 sm:px-3 sm:py-2 rounded-xl bg-[#13141b]/80 hover:bg-[#1a1c26] text-neutral-300 hover:text-white border border-white/10 hover:border-violet-500/40 transition cursor-pointer backdrop-blur-md shadow-xl flex items-center gap-2 text-xs font-semibold"
@@ -891,7 +891,7 @@ export default function InfoView({ type, id }: InfoViewProps) {
         </div>
 
         {/* Conteúdo Principal do Resumo com padding-top ampliado no mobile */}
-        <div className="relative max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pb-10 pt-48 sm:pt-56 md:pt-0 w-full z-10">
+        <div className="relative max-w-7xl mx-auto px-4 sm:px-3 lg:px-2 pb-10 pt-48 sm:pt-56 md:pt-0 w-full z-10">
           <div className="flex flex-col md:flex-row items-start md:items-end gap-6 sm:gap-8">
             {/* Poster Vertical para Filmes/Séries ou Widescreen 16:9 com Luz Ambiente para Canais de TV */}
             <div
@@ -1317,7 +1317,7 @@ export default function InfoView({ type, id }: InfoViewProps) {
 
       {/* 2. Se for Série: Lista Completa de Temporadas e Episódios com DROPDOWN ELEGANTE */}
       {isSeries && (
-        <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-5">
+        <section className="max-w-7xl mx-auto px-4 sm:px-3 lg:px-2 space-y-5">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-white/5 pb-4">
             <div className="flex items-center gap-2.5">
               <Layers className="w-5 h-5 text-violet-400" />
@@ -1669,7 +1669,7 @@ export default function InfoView({ type, id }: InfoViewProps) {
 
       {/* 3. Se houver Elenco Principal (Cast) enriquecido via TMDb ou lista IPTV */}
       {!isLive && castToDisplay.length > 0 && (
-        <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-4">
+        <section className="max-w-7xl mx-auto px-4 sm:px-3 lg:px-2 space-y-4">
           <div className="flex items-center justify-between border-b border-white/5 pb-3">
             <div className="flex items-center gap-2">
               <Users className="w-5 h-5 text-violet-400" />
@@ -1717,7 +1717,7 @@ export default function InfoView({ type, id }: InfoViewProps) {
       )}
 
       {/* 4. Especificações Técnicas e Metadados */}
-      <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+      <section className="max-w-7xl mx-auto px-4 sm:px-3 lg:px-2">
         <div className="p-6 rounded-3xl bg-[#13141b] border border-white/10 shadow-xl space-y-4">
           <h2 className="text-sm font-extrabold text-white flex items-center gap-2 uppercase tracking-wider text-neutral-300">
             <Sparkles className="w-4 h-4 text-violet-400" />
@@ -1752,7 +1752,7 @@ export default function InfoView({ type, id }: InfoViewProps) {
 
       {/* 5. Títulos Relacionados (12 itens) */}
       {related.length > 0 && (
-        <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-4">
+        <section className="max-w-7xl mx-auto px-4 sm:px-3 lg:px-2 space-y-4">
           <div className="flex items-center justify-between border-b border-white/5 pb-3">
             <div className="flex items-center gap-2">
               <Layers className="w-5 h-5 text-violet-400" />

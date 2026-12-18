@@ -420,7 +420,7 @@ function OfflineWatchContent() {
 
   if (loading) {
     return (
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-20 text-center space-y-3">
+      <div className="max-w-7xl mx-auto px-4 sm:px-3 lg:px-2 py-20 text-center space-y-3">
         <div className="w-10 h-10 border-4 border-violet-500 border-t-transparent rounded-full animate-spin mx-auto" />
         <p className="text-xs text-neutral-400 font-semibold tracking-wide">
           Carregando títulos salvos na memória local...
@@ -436,7 +436,7 @@ function OfflineWatchContent() {
     const isSeries = selectedGroup.stream_type === 'series';
 
     return (
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 pb-24 sm:pb-12 space-y-6 pt-[calc(1.5rem+env(safe-area-inset-top,0px))]">
+      <div className="max-w-7xl mx-auto px-4 sm:px-3 lg:px-2 py-6 pb-24 sm:pb-12 space-y-6 pt-[calc(1.5rem+env(safe-area-inset-top,0px))]">
         {/* Cabeçalho de Navegação: botão Voltar em uma div e metadados do título em uma div abaixo */}
         <div className="flex flex-col gap-3 border-b border-white/5 pb-4">
           <div className="flex items-center justify-between gap-2">
@@ -781,7 +781,7 @@ function OfflineWatchContent() {
   // CENÁRIO 1: CATÁLOGO / ESCOLHA DO TÍTULO QUE DESEJA ASSISTIR
   // =========================================================================
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 pb-24 sm:pb-12 space-y-8 pt-[calc(1.5rem+env(safe-area-inset-top,0px))]">
+    <div className="max-w-7xl mx-auto px-4 sm:px-3 lg:px-2 py-6 pb-24 sm:pb-12 space-y-8 pt-[calc(1.5rem+env(safe-area-inset-top,0px))]">
       {/* 1. Cabeçalho de Navegação e Resumo de Armazenamento */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-white/5 pb-4">
         <div className="flex items-center gap-3">
@@ -1015,7 +1015,7 @@ export default function OfflinePage() {
   return (
     <Suspense
       fallback={
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-20 text-center space-y-3">
+        <div className="max-w-7xl mx-auto px-4 sm:px-3 lg:px-2 py-20 text-center space-y-3">
           <div className="w-10 h-10 border-4 border-violet-500 border-t-transparent rounded-full animate-spin mx-auto" />
           <p className="text-xs text-neutral-400 font-semibold tracking-wide">
             Carregando modo offline...

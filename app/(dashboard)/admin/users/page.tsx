@@ -333,7 +333,7 @@ export default function AdminUsersPage() {
   const activelyBlockedCount = blockedIps.filter((i) => i.isBlocked).length;
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
+    <div className="max-w-7xl mx-auto px-4 sm:px-3 lg:px-2 py-6 lg:py-3 space-y-6">
       {/* Cabeçalho */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-white/5 pb-6">
         <div>

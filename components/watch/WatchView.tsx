@@ -1477,9 +1477,9 @@ export default function WatchView({ type, id }: WatchViewProps) {
   }
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 sm:py-6 space-y-6 sm:space-y-8 overflow-x-hidden w-full">
+    <div className="max-w-7xl mx-auto px-4 sm:px-3 lg:px-2 py-4 sm:py-3 lg:py-2 space-y-6 sm:space-y-4 lg:space-y-2 overflow-x-hidden w-full">
       {/* 1. Barra Superior com Navegação e Ações */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-white/5 pb-4 w-full min-w-0">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-1 mb-1 w-full min-w-0">
         <div className="flex items-center gap-3 min-w-0">
           <button
             onClick={handleBack}
