@@ -988,13 +988,13 @@ export default function InfoView({ type, id }: InfoViewProps) {
                   {item.title || item.name}
                 </h1>
 
-                {/* Badges de Títulos Multilíngues (apenas filmes e séries) */}
+                {/* Badges de Títulos Multilíngues (ocultos visualmente; metadados mantidos apenas para busca no sistema) */}
                 {!isLive && (enrichedMetadata?.titlePortuguese ||
                   enrichedMetadata?.titleEnglish ||
                   enrichedMetadata?.titleRomanized ||
                   enrichedMetadata?.originalTitle ||
                   otherAliases.length > 0) && (
-                  <div className="hidden md:flex flex-wrap items-center justify-start gap-2 pt-0.5">
+                  <div className="hidden flex-wrap items-center justify-start gap-2 pt-0.5">
                     {/* Título em Português */}
                     {enrichedMetadata?.titlePortuguese &&
                       enrichedMetadata.titlePortuguese.toLowerCase().trim() !==

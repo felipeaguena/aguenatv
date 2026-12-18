@@ -225,7 +225,7 @@ export default function SyncModal({ isOpen, onClose, onSyncComplete }: SyncModal
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4">
+    <div className="fixed inset-0 z-[10050] bg-black/80 backdrop-blur-md flex items-center justify-center p-4">
       <div className="w-full max-w-md bg-[#13141b] rounded-3xl border border-white/10 shadow-2xl p-6 relative">
         <button
           onClick={onClose}

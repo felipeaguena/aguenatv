@@ -159,7 +159,7 @@ export default function ContinueWatchingSection() {
                     removeItem(item.id);
                   }}
                   title="Remover de Continue Assistindo"
-                  className="absolute top-2.5 right-2.5 z-20 p-1.5 rounded-full bg-black/60 hover:bg-rose-600 text-white/70 hover:text-white transition backdrop-blur-md opacity-0 group-hover:opacity-100 cursor-pointer"
+                  className="absolute top-2.5 right-2.5 z-20 p-1.5 rounded-full bg-black/60 hover:bg-rose-600 text-white/80 hover:text-white transition backdrop-blur-md cursor-pointer"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>

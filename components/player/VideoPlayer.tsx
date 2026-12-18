@@ -2768,7 +2768,7 @@ export default function VideoPlayer({
   }, [streamUrl, posterUrl, autoPlay, streamType]);
 
   return (
-    <div className="relative w-full h-full bg-black select-none overflow-hidden">
+    <div className="relative isolate z-0 w-full h-full bg-black select-none overflow-hidden">
       {/* Container onde o Artplayer.js é injetado */}
       <div ref={artContainerRef} className="artplayer-app w-full h-full" />
 
@@ -2795,6 +2795,19 @@ export default function VideoPlayer({
                   {title}
                 </p>
               </div>
+            </div>
+          )}
+
+          {/* Título do Capítulo / Vídeo sincronizado com os controles do player */}
+          {title && !isTransitioning && (
+            <div
+              className={`absolute top-0 left-0 right-0 z-[52] px-4 sm:px-6 pt-3.5 sm:pt-4 pb-10 bg-gradient-to-b from-black/80 via-black/40 to-transparent pointer-events-none transition-opacity duration-300 ${
+                isControlsVisible ? 'opacity-100' : 'opacity-0'
+              }`}
+            >
+              <p className="text-xs sm:text-sm md:text-base font-bold text-white drop-shadow-[0_2px_6px_rgba(0,0,0,0.9)] line-clamp-1">
+                {title}
+              </p>
             </div>
           )}
 

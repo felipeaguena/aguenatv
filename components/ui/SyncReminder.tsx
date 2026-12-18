@@ -76,7 +76,7 @@ export default function SyncReminder() {
   return (
     <>
       {showReminder && (
-        <div className="fixed bottom-24 right-4 sm:right-6 z-40 max-w-sm animate-in fade-in slide-in-from-bottom-5 duration-300">
+        <div className="fixed bottom-24 right-4 sm:right-6 z-[10040] max-w-sm animate-in fade-in slide-in-from-bottom-5 duration-300">
           <div className="bg-[#12141f]/95 backdrop-blur-xl border border-violet-500/30 hover:border-violet-500/60 transition-all rounded-2xl p-4 shadow-[0_10px_35px_rgba(0,0,0,0.7)] text-white">
             <div className="flex items-start gap-3">
               <div className="w-9 h-9 rounded-xl bg-violet-600/20 border border-violet-500/40 flex items-center justify-center shrink-0 text-violet-400 mt-0.5 shadow-[0_0_15px_rgba(139,92,246,0.2)]">
