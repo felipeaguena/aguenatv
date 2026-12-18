@@ -245,14 +245,21 @@ function matchEntries(
   parsedVariants: ParsedVariant[],
   maxResults: number,
   earlyReturnTier1: boolean
-): { results: BaseStreamItem[]; externalHits: BaseStreamItem[] } {
+): { results: BaseStreamItem[]; vodCount: number; externalHits: BaseStreamItem[] } {
   const mainNorm = parsedVariants[0].norm;
   const mainTokens = parsedVariants[0].tokens;
 
-  const tier1: BaseStreamItem[] = []; // Título ou alias registrado começa com o termo digitado
-  const tier2: BaseStreamItem[] = []; // Alguma palavra do título começa com o termo
-  const tier3: BaseStreamItem[] = []; // Título ou alias contém todos os tokens (ou variante multilíngue bateu)
-  const tier4: BaseStreamItem[] = []; // Categoria contém os termos
+  // Prioridade absoluta para Séries e Filmes (VOD); Canais ao Vivo (live) só aparecem depois
+  // quando sobram vagas e com correspondência direta no título do canal.
+  const vodTier1: BaseStreamItem[] = []; // VOD: título ou alias começa com a busca
+  const vodTier2: BaseStreamItem[] = []; // VOD: palavra do título começa com a busca
+  const vodTier3: BaseStreamItem[] = []; // VOD: todos os tokens / variante multilíngue batem
+  const vodTier4: BaseStreamItem[] = []; // VOD: categoria bate com a busca
+
+  const liveTier1: BaseStreamItem[] = []; // Canal: título começa exatamente com a busca
+  const liveTier2: BaseStreamItem[] = []; // Canal: palavra do título começa com a busca
+  const liveTier3: BaseStreamItem[] = []; // Canal: todos os tokens batem no título do canal
+
   const externalHits: BaseStreamItem[] = [];
   const seen = new Set<string>();
 
@@ -261,15 +268,21 @@ function matchEntries(
     const key = getStreamKey(entry.item.stream_type, entry.item.stream_id);
     if (seen.has(key)) continue;
 
+    const isLive = entry.item.stream_type === 'live';
+
     // Prioridade 1: Título principal ou alias multilíngue já registrado começa com a busca
     if (
       entry.normTitle.startsWith(mainNorm) ||
-      entry.normAliases.some((a) => a.startsWith(mainNorm))
+      (!isLive && entry.normAliases.some((a) => a.startsWith(mainNorm)))
     ) {
       seen.add(key);
-      tier1.push(entry.item);
-      if (earlyReturnTier1 && tier1.length >= maxResults) {
-        return { results: tier1, externalHits };
+      if (isLive) {
+        liveTier1.push(entry.item);
+      } else {
+        vodTier1.push(entry.item);
+        if (earlyReturnTier1 && vodTier1.length >= maxResults) {
+          return { results: vodTier1.slice(0, maxResults), vodCount: vodTier1.length, externalHits };
+        }
       }
       continue;
     }
@@ -277,7 +290,11 @@ function matchEntries(
     // Prioridade 2: Alguma palavra do título começa com a busca principal
     if (entry.words.some((w) => w.startsWith(mainNorm))) {
       seen.add(key);
-      tier2.push(entry.item);
+      if (isLive) {
+        liveTier2.push(entry.item);
+      } else {
+        vodTier2.push(entry.item);
+      }
       continue;
     }
 
@@ -286,6 +303,7 @@ function matchEntries(
     let matchedByExternal = false;
 
     if (
+      !isLive &&
       entry.normAliases.some(
         (a) => a.includes(mainNorm) || mainTokens.every((tok) => a.includes(tok))
       )
@@ -294,14 +312,16 @@ function matchEntries(
     }
 
     if (!matchedVariant) {
-      for (let v = 0; v < parsedVariants.length; v++) {
-        const { tokens, norm, isExternal } = parsedVariants[v];
+      const variantsToCheck = isLive ? [parsedVariants[0]] : parsedVariants;
+      for (let v = 0; v < variantsToCheck.length; v++) {
+        const { tokens, norm, isExternal } = variantsToCheck[v];
         const directMatch =
           tokens.every((tok) => entry.normTitle.includes(tok)) ||
           entry.normTitle.includes(norm);
 
-        // Cruzamento reverso seguro para títulos longos (ex: variante "Title: Subtitle" batendo em "Title [L]")
+        // Cruzamento reverso seguro para títulos longos (apenas VOD)
         const reverseMatch =
+          !isLive &&
           Boolean(isExternal) &&
           entry.cleanNormTitle.length >= 8 &&
           entry.cleanNormTitle.includes(' ') &&
@@ -317,20 +337,41 @@ function matchEntries(
 
     if (matchedVariant) {
       seen.add(key);
-      tier3.push(entry.item);
-      if (matchedByExternal) externalHits.push(entry.item);
+      if (isLive) {
+        liveTier3.push(entry.item);
+      } else {
+        vodTier3.push(entry.item);
+        if (matchedByExternal) externalHits.push(entry.item);
+      }
       continue;
     }
 
-    // Prioridade 4: Categoria do item bate com a busca principal
-    if (mainTokens.every((tok) => entry.normCat.includes(tok))) {
+    // Prioridade 4: Categoria bate com a busca principal (apenas filmes/séries para evitar ruído de canais)
+    if (!isLive && mainTokens.every((tok) => entry.normCat.includes(tok))) {
       seen.add(key);
-      tier4.push(entry.item);
+      vodTier4.push(entry.item);
     }
   }
 
+  // Ordena séries primeiro e filmes em seguida dentro de cada tier VOD, e canais ao vivo sempre por último
+  const sortVod = (list: BaseStreamItem[]) =>
+    list.sort((a, b) => {
+      if (a.stream_type === b.stream_type) return 0;
+      return a.stream_type === 'series' ? -1 : 1;
+    });
+
+  const allVod = [
+    ...sortVod(vodTier1),
+    ...sortVod(vodTier2),
+    ...sortVod(vodTier3),
+    ...sortVod(vodTier4),
+  ];
+
+  const allLive = [...liveTier1, ...liveTier2, ...liveTier3];
+
   return {
-    results: [...tier1, ...tier2, ...tier3, ...tier4].slice(0, maxResults),
+    results: [...allVod, ...allLive].slice(0, maxResults),
+    vodCount: allVod.length,
     externalHits,
   };
 }
@@ -366,8 +407,8 @@ export async function searchStreams(query: string, maxResults = 5): Promise<Base
 
   const localMatch = matchEntries(entries, baseParsed, maxResults, true);
 
-  // Se já encontrou resultados locais suficientes, retorna em < 1ms
-  if (localMatch.results.length >= Math.min(3, maxResults) || cleanQ.length < 3) {
+  // Se já encontrou resultados VOD (séries/filmes) locais suficientes, retorna em < 1ms
+  if (localMatch.vodCount >= Math.min(3, maxResults) || cleanQ.length < 3) {
     return localMatch.results;
   }
 
@@ -408,8 +449,8 @@ export async function searchAllStreams(query: string, limit = 500): Promise<Base
 
   const localMatch = matchEntries(entries, baseParsed, limit, false);
 
-  // Se houver poucos ou nenhum resultado local e a busca tiver >= 3 caracteres, cruza em outros idiomas
-  if (localMatch.results.length >= 3 || cleanQ.length < 3) {
+  // Se houver poucos ou nenhum resultado VOD local e a busca tiver >= 3 caracteres, cruza em outros idiomas
+  if (localMatch.vodCount >= 3 || cleanQ.length < 3) {
     return localMatch.results;
   }
 
