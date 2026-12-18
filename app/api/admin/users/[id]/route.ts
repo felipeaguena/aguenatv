@@ -3,6 +3,7 @@ import { getSession } from '@/lib/auth';
 import { turso, isTursoConfigured, ensureTursoSchema } from '@/lib/turso';
 import { hashPassword } from '@/lib/password';
 import { getLocalUsers, saveLocalUsers } from '@/lib/users-local';
+import { storeUserAvatar, deleteAvatarFromR2 } from '@/lib/avatar-storage';
 import fs from 'fs/promises';
 import path from 'path';
 
@@ -16,7 +17,7 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
 
   const { id } = await params;
   const body = await req.json();
-  const { username, displayName, role, password, isActive } = body;
+  const { username, displayName, role, password, isActive, avatarDataUrl } = body;
 
   // Proteção contra auto-bloqueio do administrador logado
   if (session.userId === id) {
@@ -38,6 +39,49 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
   let updatedPasswordHash: string | undefined;
   if (password && password.trim().length > 0) {
     updatedPasswordHash = await hashPassword(password);
+  }
+
+  // Consulta avatar anterior para limpar objeto antigo do R2 caso seja substituído ou removido
+  let previousAvatarUrl: string | null = null;
+  if (avatarDataUrl !== undefined) {
+    if (isTursoConfigured()) {
+      try {
+        await ensureTursoSchema();
+        const prevRes = await turso.execute({
+          sql: 'SELECT avatar_url FROM app_users WHERE id = ? LIMIT 1',
+          args: [id],
+        });
+        if (prevRes.rows[0]?.avatar_url) {
+          previousAvatarUrl = String(prevRes.rows[0].avatar_url);
+        }
+      } catch {}
+    }
+    if (!previousAvatarUrl) {
+      const existingLocal = (await getLocalUsers()).find((u) => u.id === id);
+      if (existingLocal?.avatar_url) {
+        previousAvatarUrl = existingLocal.avatar_url;
+      }
+    }
+  }
+
+  let resolvedAvatarUrl: string | null | undefined = undefined;
+  let avatarStorageUsed: 'r2' | 'database' | undefined = undefined;
+
+  if (avatarDataUrl === null) {
+    // Remoção explícita do avatar
+    await deleteAvatarFromR2(previousAvatarUrl);
+    resolvedAvatarUrl = null;
+  } else if (typeof avatarDataUrl === 'string' && avatarDataUrl.trim().length > 0) {
+    try {
+      const stored = await storeUserAvatar(id, avatarDataUrl, previousAvatarUrl);
+      resolvedAvatarUrl = stored.avatarUrl;
+      avatarStorageUsed = stored.storage;
+    } catch (err: any) {
+      return NextResponse.json(
+        { error: err?.message || 'Erro ao processar imagem do avatar' },
+        { status: 400 }
+      );
+    }
   }
 
   // 1. Atualização no Turso (se configurado)
@@ -66,6 +110,10 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
       if (updatedPasswordHash) {
         updates.push('password_hash = ?');
         args.push(updatedPasswordHash);
+      }
+      if (resolvedAvatarUrl !== undefined) {
+        updates.push('avatar_url = ?');
+        args.push(resolvedAvatarUrl);
       }
 
       updates.push('updated_at = ?');
@@ -120,6 +168,9 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
     if (updatedPasswordHash) {
       targetUser.password_hash = updatedPasswordHash;
     }
+    if (resolvedAvatarUrl !== undefined) {
+      targetUser.avatar_url = resolvedAvatarUrl;
+    }
     targetUser.updated_at = now;
 
     localList[index] = targetUser;
@@ -132,6 +183,7 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
       role: role || 'admin',
       is_active: typeof isActive === 'boolean' ? isActive : true,
       password_hash: updatedPasswordHash || '',
+      avatar_url: resolvedAvatarUrl !== undefined ? resolvedAvatarUrl : null,
       created_at: now,
       updated_at: now,
     };
@@ -146,9 +198,11 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
       display_name: targetUser.display_name,
       role: targetUser.role,
       is_active: targetUser.is_active,
+      avatar_url: targetUser.avatar_url ?? null,
       created_at: targetUser.created_at,
       updated_at: targetUser.updated_at,
     },
+    avatarStorage: avatarStorageUsed,
   });
 }
 
@@ -164,6 +218,20 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
   if (session.userId === id) {
     return NextResponse.json({ error: 'Você não pode excluir sua própria conta logada' }, { status: 400 });
   }
+
+  // Limpa avatar no R2 se existir
+  try {
+    if (isTursoConfigured()) {
+      await ensureTursoSchema();
+      const prevRes = await turso.execute({
+        sql: 'SELECT avatar_url FROM app_users WHERE id = ? LIMIT 1',
+        args: [id],
+      });
+      if (prevRes.rows[0]?.avatar_url) {
+        await deleteAvatarFromR2(String(prevRes.rows[0].avatar_url));
+      }
+    }
+  } catch {}
 
   // 1. Remove do Turso se configurado (inclui dados em cascata de favoritos, watched, continue e playlists)
   if (isTursoConfigured()) {

@@ -1,5 +1,5 @@
 'use client';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import {
   Users,
   UserPlus,
@@ -18,9 +18,68 @@ import {
   Lock,
   Clock,
   Globe,
+  Camera,
+  User,
 } from 'lucide-react';
 import { AppUser, UserRole } from '@/lib/types';
 import { BlockedIpRecord } from '@/lib/rate-limit';
+
+/**
+ * Redimensiona e recorta (center-crop quadrado) a imagem escolhida para no máximo 300x300px,
+ * exportando em WebP (fallback JPEG) otimizado para avatar.
+ */
+async function resizeAvatarImage(file: File, maxSize = 300): Promise<{ dataUrl: string; width: number; height: number; sizeKb: number }> {
+  if (!file.type.startsWith('image/')) {
+    throw new Error('Selecione um arquivo de imagem válido (JPG, PNG ou WebP).');
+  }
+
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('Não foi possível ler a imagem selecionada.'));
+      el.src = objectUrl;
+    });
+
+    const srcW = img.naturalWidth || img.width;
+    const srcH = img.naturalHeight || img.height;
+    if (!srcW || !srcH) {
+      throw new Error('Dimensões de imagem inválidas.');
+    }
+
+    // Recorte central quadrado para encaixe perfeito no avatar circular, limitado a 300x300px
+    const cropSize = Math.min(srcW, srcH);
+    const sx = Math.floor((srcW - cropSize) / 2);
+    const sy = Math.floor((srcH - cropSize) / 2);
+    const targetSize = Math.min(maxSize, cropSize);
+
+    const canvas = document.createElement('canvas');
+    canvas.width = targetSize;
+    canvas.height = targetSize;
+
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      throw new Error('Contexto gráfico indisponível no navegador.');
+    }
+
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(img, sx, sy, cropSize, cropSize, 0, 0, targetSize, targetSize);
+
+    let dataUrl = canvas.toDataURL('image/webp', 0.85);
+    if (!dataUrl.startsWith('data:image/webp')) {
+      dataUrl = canvas.toDataURL('image/jpeg', 0.85);
+    }
+
+    const base64Length = dataUrl.split(',')[1]?.length || 0;
+    const sizeKb = Math.max(1, Math.round((base64Length * 3) / 4 / 1024));
+
+    return { dataUrl, width: targetSize, height: targetSize, sizeKb };
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
 
 export default function AdminUsersPage() {
   const [activeTab, setActiveTab] = useState<'users' | 'security'>('users');
@@ -54,6 +113,12 @@ export default function AdminUsersPage() {
   const [editRole, setEditRole] = useState<UserRole>('user');
   const [editPassword, setEditPassword] = useState('');
   const [editIsActive, setEditIsActive] = useState(true);
+  const [editAvatarPreview, setEditAvatarPreview] = useState<string | null>(null);
+  const [editAvatarPayload, setEditAvatarPayload] = useState<string | null | undefined>(undefined);
+  const [editAvatarMeta, setEditAvatarMeta] = useState<string>('');
+  const [processingAvatar, setProcessingAvatar] = useState(false);
+  const [savingEdit, setSavingEdit] = useState(false);
+  const avatarInputRef = useRef<HTMLInputElement>(null);
 
   const fetchUsers = async () => {
     setLoadingUsers(true);
@@ -129,11 +194,31 @@ export default function AdminUsersPage() {
     }
   };
 
+  const handleAvatarFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    setProcessingAvatar(true);
+    setErrorMsg('');
+    try {
+      const processed = await resizeAvatarImage(file, 300);
+      setEditAvatarPreview(processed.dataUrl);
+      setEditAvatarPayload(processed.dataUrl);
+      setEditAvatarMeta(`${processed.width}×${processed.height}px • ${processed.sizeKb} KB`);
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Erro ao processar a foto selecionada.');
+    } finally {
+      setProcessingAvatar(false);
+    }
+  };
+
   const handleUpdate = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editUser) return;
     setErrorMsg('');
     setSuccessMsg('');
+    setSavingEdit(true);
 
     try {
       const res = await fetch(`/api/admin/users/${editUser.id}`, {
@@ -145,6 +230,7 @@ export default function AdminUsersPage() {
           role: editRole,
           password: editPassword || undefined,
           isActive: editIsActive,
+          avatarDataUrl: editAvatarPayload,
         }),
       });
 
@@ -157,8 +243,12 @@ export default function AdminUsersPage() {
       setSuccessMsg(`Usuário @${editUsername} atualizado com sucesso!`);
       setEditUser(null);
       fetchUsers();
+      // Notifica a Navbar para atualizar o avatar/nome imediatamente caso seja o usuário logado
+      window.dispatchEvent(new CustomEvent('user-profile-updated'));
     } catch {
       setErrorMsg('Erro ao salvar alterações do usuário');
+    } finally {
+      setSavingEdit(false);
     }
   };
 
@@ -376,7 +466,22 @@ export default function AdminUsersPage() {
                 <tbody className="divide-y divide-white/5">
                   {users.map((u) => (
                     <tr key={u.id} className="hover:bg-white/[0.02] transition-colors">
-                      <td className="py-3.5 px-4 font-bold text-white">@{u.username}</td>
+                      <td className="py-3.5 px-4 font-bold text-white">
+                        <div className="flex items-center gap-2.5">
+                          <div className="w-7 h-7 rounded-full overflow-hidden bg-gradient-to-tr from-violet-600 to-indigo-500 flex items-center justify-center text-[10px] font-extrabold text-white shrink-0">
+                            {u.avatar_url ? (
+                              <img
+                                src={u.avatar_url}
+                                alt={u.display_name}
+                                className="w-full h-full object-cover"
+                              />
+                            ) : (
+                              u.display_name?.slice(0, 2).toUpperCase() || <User className="w-3.5 h-3.5" />
+                            )}
+                          </div>
+                          <span>@{u.username}</span>
+                        </div>
+                      </td>
                       <td className="py-3.5 px-4 text-neutral-200">{u.display_name}</td>
                       <td className="py-3.5 px-4">
                         <span
@@ -413,6 +518,9 @@ export default function AdminUsersPage() {
                               setEditRole(u.role);
                               setEditIsActive(u.is_active);
                               setEditPassword('');
+                              setEditAvatarPreview(u.avatar_url || null);
+                              setEditAvatarPayload(undefined);
+                              setEditAvatarMeta('');
                             }}
                             className="p-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-neutral-300 hover:text-white border border-white/5 transition"
                             title="Editar Usuário / Senha"
@@ -711,6 +819,62 @@ export default function AdminUsersPage() {
             </h2>
 
             <form onSubmit={handleUpdate} className="space-y-3.5">
+              {/* Foto de Perfil (Avatar - máx 300x300px) */}
+              <div className="flex items-center gap-4 p-3 rounded-2xl bg-[#0b0c10] border border-white/10">
+                <div className="relative w-16 h-16 rounded-full overflow-hidden bg-gradient-to-tr from-violet-600 to-indigo-500 flex items-center justify-center text-white font-extrabold text-lg shrink-0 shadow-lg shadow-violet-600/20">
+                  {editAvatarPreview ? (
+                    <img
+                      src={editAvatarPreview}
+                      alt={editDisplayName || editUsername}
+                      className="w-full h-full object-cover"
+                    />
+                  ) : editDisplayName ? (
+                    editDisplayName.slice(0, 2).toUpperCase()
+                  ) : (
+                    <User className="w-6 h-6" />
+                  )}
+                </div>
+
+                <div className="flex-1 min-w-0 space-y-1.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      ref={avatarInputRef}
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp,image/gif"
+                      onChange={handleAvatarFileChange}
+                      className="hidden"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => avatarInputRef.current?.click()}
+                      disabled={processingAvatar}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-violet-600/20 hover:bg-violet-600/30 text-violet-300 border border-violet-500/30 text-[11px] font-bold transition cursor-pointer disabled:opacity-50"
+                    >
+                      <Camera className="w-3.5 h-3.5" />
+                      <span>{processingAvatar ? 'Otimizando...' : 'Alterar Foto'}</span>
+                    </button>
+
+                    {editAvatarPreview && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditAvatarPreview(null);
+                          setEditAvatarPayload(null);
+                          setEditAvatarMeta('Foto será removida ao salvar');
+                        }}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 border border-rose-500/20 text-[11px] font-semibold transition cursor-pointer"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                        <span>Remover</span>
+                      </button>
+                    )}
+                  </div>
+                  <p className="text-[10px] text-neutral-500">
+                    {editAvatarMeta || 'Redimensionada automaticamente para no máx. 300×300px'}
+                  </p>
+                </div>
+              </div>
+
               <div>
                 <label className="block text-xs font-medium text-neutral-300 mb-1">
                   Nome de Usuário (Login)
@@ -787,9 +951,10 @@ export default function AdminUsersPage() {
                 </button>
                 <button
                   type="submit"
-                  className="flex-1 py-2 rounded-xl bg-violet-600 hover:bg-violet-700 text-xs font-semibold text-white shadow-lg shadow-violet-600/30 transition"
+                  disabled={savingEdit || processingAvatar}
+                  className="flex-1 py-2 rounded-xl bg-violet-600 hover:bg-violet-700 disabled:opacity-50 text-xs font-semibold text-white shadow-lg shadow-violet-600/30 transition cursor-pointer"
                 >
-                  Salvar Alterações
+                  {savingEdit ? 'Salvando...' : 'Salvar Alterações'}
                 </button>
               </div>
             </form>

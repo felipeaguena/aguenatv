@@ -1,5 +1,9 @@
 @import "tailwindcss";
 
+@theme {
+  --container-7xl: 109rem;
+}
+
 @layer base {
   :root {
     --bg-dark: #0b0c10;

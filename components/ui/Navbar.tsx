@@ -70,12 +70,18 @@ export default function Navbar() {
   // Busca dados do usuário logado e detecta se está no app nativo
   useEffect(() => {
     setIsNative(isNativeApp());
-    fetch('/api/auth/me')
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (data?.user) setCurrentUser(data.user);
-      })
-      .catch(() => {});
+
+    const loadCurrentUser = () => {
+      fetch('/api/auth/me', { cache: 'no-store' })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data) => {
+          if (data?.user) setCurrentUser(data.user);
+        })
+        .catch(() => {});
+    };
+
+    loadCurrentUser();
+    window.addEventListener('user-profile-updated', loadCurrentUser);
 
     // Pré-carrega e sincroniza os títulos salvos offline na inicialização do APK/App
     warmupOfflineDownloads().catch(() => {});
@@ -83,6 +89,7 @@ export default function Navbar() {
     // O índice de busca é carregado sob demanda ao focar/interagir na barra de busca,
     // evitando leitura completa do IndexedDB em cada carregamento de página.
     return () => {
+      window.removeEventListener('user-profile-updated', loadCurrentUser);
       if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
     };
   }, []);
@@ -260,9 +267,9 @@ export default function Navbar() {
 
   return (
     <header className="sticky top-0 w-full glass-nav z-[9999]">
-      <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-2 sm:gap-4">
-        {/* Lado Esquerdo: Hamburger Menu Mobile + Logo AGUENATV */}
-        <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
+      <div className="w-full px-3 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-2 sm:gap-4">
+        {/* Lado Esquerdo: Hamburger Mobile + Logo + Links alinhados com o Logo (Desktop) */}
+        <div className="flex items-center gap-1.5 sm:gap-5 shrink-0">
           <button
             type="button"
             onClick={() => setIsMobileMenuOpen(true)}
@@ -272,39 +279,41 @@ export default function Navbar() {
             <Menu className="w-5 h-5" />
           </button>
 
-          <Link href="/" className="flex items-center group">
+          <Link href="/" className="flex items-center group shrink-0">
             <img
               src="/studio-aguena-white.png"
               alt="Studio Aguena"
-              className="h-5 sm:h-8 w-auto object-contain group-hover:opacity-90 transition-opacity"
+              className="h-5 sm:h-[22px] w-auto object-contain group-hover:opacity-90 transition-opacity"
             />
           </Link>
+
+          {/* Links Principais de Navegação (Desktop - alinhados ao logo) */}
+          <nav className="hidden lg:flex items-center gap-1">
+            {desktopNavLinks.map((link) => {
+              const isActive = pathname === link.href;
+              const Icon = link.icon;
+              return (
+                <Link
+                  key={link.href}
+                  href={link.href}
+                  className={`flex items-center gap-2 px-3 py-1.5 rounded-xl text-xs font-semibold transition-all ${
+                    isActive
+                      ? 'bg-violet-600/20 text-violet-300 border border-violet-500/30'
+                      : 'text-neutral-400 hover:text-white hover:bg-white/5'
+                  }`}
+                >
+                  <Icon className={`w-3.5 h-3.5 ${isActive ? 'text-violet-400' : ''}`} />
+                  {link.label}
+                </Link>
+              );
+            })}
+          </nav>
         </div>
 
-        {/* Links Principais de Navegação (Desktop) */}
-        <nav className="hidden lg:flex items-center gap-1">
-          {desktopNavLinks.map((link) => {
-            const isActive = pathname === link.href;
-            const Icon = link.icon;
-            return (
-              <Link
-                key={link.href}
-                href={link.href}
-                className={`flex items-center gap-2 px-3 py-1.5 rounded-xl text-xs font-semibold transition-all ${
-                  isActive
-                    ? 'bg-violet-600/20 text-violet-300 border border-violet-500/30'
-                    : 'text-neutral-400 hover:text-white hover:bg-white/5'
-                }`}
-              >
-                <Icon className={`w-3.5 h-3.5 ${isActive ? 'text-violet-400' : ''}`} />
-                {link.label}
-              </Link>
-            );
-          })}
-        </nav>
-
-        {/* Omnibar de Busca Central com Fuzzy Search */}
-        <div ref={searchRef} className="relative flex-1 max-w-md">
+        {/* Lado Direito: Input de Pesquisa junto com o Avatar */}
+        <div className="flex items-center justify-end gap-2 sm:gap-3 flex-1 lg:flex-initial lg:w-full lg:max-w-md min-w-0">
+          {/* Omnibar de Busca com Fuzzy Search */}
+          <div ref={searchRef} className="relative flex-1 min-w-0">
           <form
             role="search"
             onSubmit={(e) => {
@@ -444,58 +453,54 @@ export default function Navbar() {
           )}
         </div>
 
-        {/* Lado Direito Mobile/APK: Avatar Circular com borda */}
-        <div
-          onClick={() => setIsMobileMenuOpen(true)}
-          role="button"
-          tabIndex={0}
-          aria-label="Perfil do usuário"
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' || e.key === ' ') {
-              e.preventDefault();
-              setIsMobileMenuOpen(true);
-            }
-          }}
-          className="md:hidden shrink-0 w-8 h-8 rounded-full bg-gradient-to-tr from-violet-600 to-indigo-500 border-2 border-violet-400/60 flex items-center justify-center text-white font-extrabold text-[11px] shadow-md shadow-violet-600/30 active:scale-95 transition cursor-pointer select-none"
-        >
-          {currentUser?.displayName ? (
-            currentUser.displayName.slice(0, 2).toUpperCase()
-          ) : (
-            <User className="w-4 h-4" />
-          )}
-        </div>
+          {/* Lado Direito Mobile/APK: Avatar Circular */}
+          <div
+            onClick={() => setIsMobileMenuOpen(true)}
+            role="button"
+            tabIndex={0}
+            aria-label="Perfil do usuário"
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                setIsMobileMenuOpen(true);
+              }
+            }}
+            className="md:hidden shrink-0 w-8 h-8 rounded-full overflow-hidden bg-gradient-to-tr from-violet-600 to-indigo-500 border-2 border-violet-400/60 flex items-center justify-center text-white font-extrabold text-[11px] shadow-md shadow-violet-600/30 active:scale-95 transition cursor-pointer select-none"
+          >
+            {currentUser?.avatarUrl ? (
+              <img
+                src={currentUser.avatarUrl}
+                alt={currentUser.displayName || 'Avatar'}
+                className="w-full h-full object-cover"
+              />
+            ) : currentUser?.displayName ? (
+              currentUser.displayName.slice(0, 2).toUpperCase()
+            ) : (
+              <User className="w-4 h-4" />
+            )}
+          </div>
 
-        {/* Lado Direito: Dropdown do Usuário no Desktop */}
-        <div className="hidden md:flex items-center gap-2">
-          {/* Dropdown Desktop (Favoritos, Configurações, Usuários, Sair) */}
-          <div ref={profileDropdownRef} className="relative hidden md:block">
+          {/* Avatar Desktop: somente a imagem circular (sem bordas/padding externos e sem textos) que abre o dropdown */}
+          <div ref={profileDropdownRef} className="relative hidden md:block shrink-0">
             <button
               type="button"
               onClick={() => setIsProfileDropdownOpen((prev) => !prev)}
-              className="flex items-center gap-2.5 p-1.5 pl-2.5 pr-2 rounded-2xl bg-white/5 hover:bg-white/10 border border-white/10 hover:border-violet-500/40 transition cursor-pointer group select-none"
+              className="w-9 h-9 rounded-full overflow-hidden p-0 border-0 bg-gradient-to-tr from-violet-600 to-indigo-500 flex items-center justify-center text-white font-extrabold text-xs shadow-md shadow-violet-600/30 hover:scale-105 active:scale-95 transition-transform cursor-pointer select-none focus:outline-none"
+              aria-label={currentUser?.displayName || 'Minha Conta'}
               aria-expanded={isProfileDropdownOpen}
               aria-haspopup="true"
             >
-              <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-violet-600 to-indigo-500 flex items-center justify-center text-white font-extrabold text-xs shadow-md shadow-violet-600/30 group-hover:scale-105 transition-transform shrink-0">
-                {currentUser?.displayName ? (
-                  currentUser.displayName.slice(0, 2).toUpperCase()
-                ) : (
-                  <User className="w-4 h-4" />
-                )}
-              </div>
-              <div className="flex flex-col text-left leading-tight">
-                <span className="text-xs font-bold text-neutral-200 group-hover:text-white transition-colors truncate max-w-[120px]">
-                  {currentUser?.displayName || 'Minha Conta'}
-                </span>
-                <span className="text-[10px] text-violet-400 font-semibold uppercase tracking-wider">
-                  {currentUser?.role || 'Usuário'}
-                </span>
-              </div>
-              <ChevronDown
-                className={`w-3.5 h-3.5 text-neutral-400 group-hover:text-neutral-200 transition-transform duration-200 ${
-                  isProfileDropdownOpen ? 'rotate-180 text-violet-400' : ''
-                }`}
-              />
+              {currentUser?.avatarUrl ? (
+                <img
+                  src={currentUser.avatarUrl}
+                  alt={currentUser.displayName || 'Avatar'}
+                  className="w-full h-full object-cover"
+                />
+              ) : currentUser?.displayName ? (
+                currentUser.displayName.slice(0, 2).toUpperCase()
+              ) : (
+                <User className="w-4 h-4" />
+              )}
             </button>
 
             {/* Menu Dropdown com Itens Solicitados */}
@@ -503,8 +508,18 @@ export default function Navbar() {
               <div className="absolute right-0 mt-2 w-64 bg-[#111218]/95 backdrop-blur-2xl border border-white/10 rounded-2xl shadow-2xl py-2 z-[10000] animate-in fade-in slide-in-from-top-2 duration-150">
                 {/* Header do Perfil */}
                 <div className="px-4 py-3 border-b border-white/5 flex items-center gap-3">
-                  <div className="w-9 h-9 rounded-xl bg-violet-600/20 border border-violet-500/30 flex items-center justify-center text-violet-300 font-bold text-xs uppercase shrink-0">
-                    {currentUser?.displayName ? currentUser.displayName.slice(0, 2).toUpperCase() : 'US'}
+                  <div className="w-9 h-9 rounded-full overflow-hidden bg-violet-600/20 flex items-center justify-center text-violet-300 font-bold text-xs uppercase shrink-0">
+                    {currentUser?.avatarUrl ? (
+                      <img
+                        src={currentUser.avatarUrl}
+                        alt={currentUser.displayName || 'Avatar'}
+                        className="w-full h-full object-cover"
+                      />
+                    ) : currentUser?.displayName ? (
+                      currentUser.displayName.slice(0, 2).toUpperCase()
+                    ) : (
+                      'US'
+                    )}
                   </div>
                   <div className="flex-1 min-w-0">
                     <p className="text-xs font-bold text-white truncate leading-tight">
@@ -669,8 +684,18 @@ export default function Navbar() {
             {/* Info do Usuário se logado */}
             {currentUser && (
               <div className="px-4 py-3 border-b border-white/5 bg-white/[0.02] flex items-center gap-3">
-                <div className="w-9 h-9 rounded-full bg-violet-600/20 border border-violet-500/30 flex items-center justify-center text-violet-400 font-bold text-xs uppercase">
-                  {currentUser.displayName ? currentUser.displayName.slice(0, 2) : 'US'}
+                <div className="w-9 h-9 rounded-full overflow-hidden bg-violet-600/20 border border-violet-500/30 flex items-center justify-center text-violet-400 font-bold text-xs uppercase shrink-0">
+                  {currentUser.avatarUrl ? (
+                    <img
+                      src={currentUser.avatarUrl}
+                      alt={currentUser.displayName || 'Avatar'}
+                      className="w-full h-full object-cover"
+                    />
+                  ) : currentUser.displayName ? (
+                    currentUser.displayName.slice(0, 2)
+                  ) : (
+                    'US'
+                  )}
                 </div>
                 <div className="flex-1 min-w-0">
                   <p className="text-xs font-bold text-neutral-200 truncate leading-tight">

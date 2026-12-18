@@ -1593,9 +1593,9 @@ export default function WatchView({ type, id }: WatchViewProps) {
       </div>
 
       {/* 2. Grid Principal: Player Central + Coluna Lateral Dinâmica */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 w-full min-w-0 lg:items-start">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 w-full min-w-0 lg:items-stretch">
         {/* Lado Esquerdo: Player de Vídeo Cinema + Controles de Capítulos na mesma primeira div */}
-        <div className="lg:col-span-8 xl:col-span-8 flex flex-col gap-3 min-w-0 self-start">
+        <div className="lg:col-span-9 xl:col-span-9 flex flex-col gap-3 min-w-0 self-start">
           <div
             ref={playerContainerRef}
             className="aspect-video w-full rounded-2xl sm:rounded-3xl overflow-hidden bg-black border border-white/10 shadow-2xl relative"
@@ -1819,14 +1819,8 @@ export default function WatchView({ type, id }: WatchViewProps) {
         </div>
 
 
-        {/* Lado Direito: Segunda Div com altura relativa ao player de video na primeira div (sem h-full) */}
-        <div
-          className="lg:col-span-4 xl:col-span-4 min-w-0 w-full p-3 sm:p-3.5 rounded-2xl bg-[#13141b] border border-white/10 shadow-xl flex flex-col max-h-[500px] lg:max-h overflow-hidden self-start"
-          style={{
-            height: isDesktop && playerHeight ? `${playerHeight}px` : undefined,
-            maxHeight: isDesktop && playerHeight ? `${playerHeight}px` : undefined,
-          }}
-        >
+        {/* Lado Direito: Segunda Div com altura relativa à primeira div no desktop (max-h-[800px]) */}
+        <div className="lg:col-span-3 xl:col-span-3 min-w-0 w-full p-3 sm:p-3.5 rounded-2xl bg-[#13141b] border border-white/10 shadow-xl flex flex-col max-h-[500px] lg:max-h-[800px] lg:h-full overflow-hidden self-start lg:self-stretch">
             {/* ======================================================== */}
             {/* CENÁRIO 1: SÉRIES (Capítulos com Seletor de Temporada)     */}
             {/* ======================================================== */}

@@ -293,6 +293,7 @@ export async function ensureTursoSchema(): Promise<void> {
             display_name TEXT NOT NULL,
             role TEXT NOT NULL DEFAULT 'user' CHECK (role IN ('admin', 'user')),
             is_active INTEGER DEFAULT 1,
+            avatar_url TEXT,
             created_at TEXT DEFAULT (datetime('now')),
             updated_at TEXT DEFAULT (datetime('now'))
           );
@@ -351,6 +352,9 @@ export async function ensureTursoSchema(): Promise<void> {
         } catch {}
         try {
           await turso.execute('ALTER TABLE continue_watching ADD COLUMN series_title TEXT;');
+        } catch {}
+        try {
+          await turso.execute('ALTER TABLE app_users ADD COLUMN avatar_url TEXT;');
         } catch {}
 
         // Garante PK composta (user_id, id) em tabelas antigas do Turso para evitar colisões entre usuários

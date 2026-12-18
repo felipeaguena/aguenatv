@@ -7,6 +7,7 @@ export interface AppUser {
   display_name: string;
   role: UserRole;
   is_active: boolean;
+  avatar_url?: string | null;
   created_at: string;
 }
 
@@ -15,6 +16,7 @@ export interface SessionUser {
   username: string;
   displayName: string;
   role: UserRole;
+  avatarUrl?: string | null;
 }
 
 export type StreamType = 'live' | 'movie' | 'series';

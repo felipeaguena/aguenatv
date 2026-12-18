@@ -15,7 +15,7 @@ export async function GET() {
     try {
       await ensureTursoSchema();
       const res = await turso.execute(
-        'SELECT id, username, display_name, role, is_active, created_at FROM app_users ORDER BY created_at DESC'
+        'SELECT id, username, display_name, role, is_active, avatar_url, created_at FROM app_users ORDER BY created_at DESC'
       );
       if (res.rows.length > 0) {
         const users = res.rows.map((row: any) => ({
@@ -24,6 +24,7 @@ export async function GET() {
           display_name: String(row.display_name),
           role: String(row.role),
           is_active: Boolean(row.is_active),
+          avatar_url: row.avatar_url ? String(row.avatar_url) : null,
           created_at: row.created_at,
         }));
         return NextResponse.json({ users });
