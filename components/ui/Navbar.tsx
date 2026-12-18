@@ -42,6 +42,7 @@ export default function Navbar() {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [isProfileDropdownOpen, setIsProfileDropdownOpen] = useState(false);
   const profileDropdownRef = useRef<HTMLDivElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState<BaseStreamItem[]>([]);
   const [isSearchOpen, setIsSearchOpen] = useState(false);
@@ -200,9 +201,19 @@ export default function Navbar() {
     router.push(getInfoUrl(item.stream_type, item.stream_id));
   };
 
+  const handleClearSearch = () => {
+    setSearchQuery('');
+    setSearchResults([]);
+    setIsSearchOpen(false);
+    setIsSearching(false);
+    if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
+    searchInputRef.current?.focus();
+  };
+
   const handleSearchAll = () => {
     if (!searchQuery.trim()) return;
     setIsSearchOpen(false);
+    searchInputRef.current?.blur();
     router.push(`/search?q=${encodeURIComponent(searchQuery.trim())}`);
   };
 
@@ -249,9 +260,9 @@ export default function Navbar() {
 
   return (
     <header className="sticky top-0 w-full glass-nav z-[9999]">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
+      <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-2 sm:gap-4">
         {/* Lado Esquerdo: Hamburger Menu Mobile + Logo AGUENATV */}
-        <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+        <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
           <button
             type="button"
             onClick={() => setIsMobileMenuOpen(true)}
@@ -265,7 +276,7 @@ export default function Navbar() {
             <img
               src="/studio-aguena-white.png"
               alt="Studio Aguena"
-              className="h-7 sm:h-8 w-auto object-contain group-hover:opacity-90 transition-opacity"
+              className="h-5 sm:h-8 w-auto object-contain group-hover:opacity-90 transition-opacity"
             />
           </Link>
         </div>
@@ -294,11 +305,24 @@ export default function Navbar() {
 
         {/* Omnibar de Busca Central com Fuzzy Search */}
         <div ref={searchRef} className="relative flex-1 max-w-md">
-          <div className="relative">
+          <form
+            role="search"
+            onSubmit={(e) => {
+              e.preventDefault();
+              handleSearchAll();
+            }}
+            className="relative flex items-center"
+          >
             <Search className="w-4 h-4 text-neutral-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
+              ref={searchInputRef}
               id="omnibar-input"
               type="text"
+              inputMode="search"
+              enterKeyHint="search"
+              autoComplete="off"
+              autoCorrect="off"
+              spellCheck={false}
               placeholder="Buscar canal, filme ou série..."
               value={searchQuery}
               onChange={(e) => handleSearchChange(e.target.value)}
@@ -309,18 +333,38 @@ export default function Navbar() {
               onMouseEnter={() => {
                 ensureSearchDataLoaded();
               }}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') {
-                  e.preventDefault();
-                  handleSearchAll();
-                }
-              }}
-              className="w-full bg-[#13141b]/90 border border-white/10 hover:border-violet-500/40 focus:border-violet-500 text-xs text-white rounded-xl pl-9 pr-2 sm:pr-14 py-2 focus:outline-none transition-all placeholder:text-neutral-500"
+              className={`w-full bg-[#13141b]/90 border border-white/10 hover:border-violet-500/40 focus:border-violet-500 text-xs text-white rounded-xl pl-9 py-2 focus:outline-none transition-all placeholder:text-neutral-500 ${
+                searchQuery.length > 0 ? 'pr-[4.25rem]' : 'pr-3 sm:pr-14'
+              }`}
             />
-            <kbd className="hidden sm:inline-flex items-center gap-0.5 absolute right-3 top-1/2 -translate-y-1/2 px-1.5 py-0.5 text-[10px] font-mono text-neutral-400 bg-white/5 rounded border border-white/10">
-              Ctrl K
-            </kbd>
-          </div>
+
+            {searchQuery.length > 0 ? (
+              <div className="absolute right-1.5 top-1/2 -translate-y-1/2 flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={handleClearSearch}
+                  aria-label="Limpar pesquisa"
+                  title="Limpar pesquisa"
+                  className="p-1.5 rounded-lg text-neutral-400 hover:text-white hover:bg-white/10 active:scale-95 transition cursor-pointer flex items-center justify-center"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="submit"
+                  disabled={!searchQuery.trim()}
+                  aria-label="Efetuar pesquisa"
+                  title="Pesquisar"
+                  className="p-1.5 rounded-lg bg-violet-600 hover:bg-violet-500 disabled:opacity-40 text-white active:scale-95 transition cursor-pointer flex items-center justify-center shadow-sm shadow-violet-600/30"
+                >
+                  <Search className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            ) : (
+              <kbd className="hidden sm:inline-flex items-center gap-0.5 absolute right-3 top-1/2 -translate-y-1/2 px-1.5 py-0.5 text-[10px] font-mono text-neutral-400 bg-white/5 rounded border border-white/10 pointer-events-none">
+                Ctrl K
+              </kbd>
+            )}
+          </form>
 
           {/* Dropdown com as 5 referências mais próximas e botão Pesquisar Todos */}
           {isSearchOpen && searchQuery.trim().length > 0 && (
@@ -397,6 +441,27 @@ export default function Navbar() {
                 </button>
               </div>
             </div>
+          )}
+        </div>
+
+        {/* Lado Direito Mobile/APK: Avatar Circular com borda */}
+        <div
+          onClick={() => setIsMobileMenuOpen(true)}
+          role="button"
+          tabIndex={0}
+          aria-label="Perfil do usuário"
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              setIsMobileMenuOpen(true);
+            }
+          }}
+          className="md:hidden shrink-0 w-8 h-8 rounded-full bg-gradient-to-tr from-violet-600 to-indigo-500 border-2 border-violet-400/60 flex items-center justify-center text-white font-extrabold text-[11px] shadow-md shadow-violet-600/30 active:scale-95 transition cursor-pointer select-none"
+        >
+          {currentUser?.displayName ? (
+            currentUser.displayName.slice(0, 2).toUpperCase()
+          ) : (
+            <User className="w-4 h-4" />
           )}
         </div>
 
