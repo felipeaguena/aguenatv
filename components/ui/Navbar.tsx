@@ -163,6 +163,17 @@ export default function Navbar() {
     return () => document.removeEventListener('mousedown', handleClickOutsideProfile);
   }, []);
 
+  // Sincroniza qualquer texto inserido no input (colar, área de transferência Android/Gboard, autofill, ditado)
+  const syncFromInputDom = (immediate = true) => {
+    const domVal = searchInputRef.current?.value ?? '';
+    const sanitized = domVal.replace(/[\u200B-\u200D\uFEFF]/g, '').replace(/[\r\n]+/g, ' ');
+    if (sanitized !== searchQuery) {
+      handleSearchChange(sanitized, immediate);
+    } else if (sanitized.trim() && !isSearchOpen) {
+      handleSearchChange(sanitized, immediate);
+    }
+  };
+
   // Execução da busca com debounce inteligente de 180ms (ou imediato ao colar) e cancelamento de buscas antigas
   const handleSearchChange = (val: string, immediate = false) => {
     const sanitized = val.replace(/[\u200B-\u200D\uFEFF]/g, '').replace(/[\r\n]+/g, ' ');
@@ -343,20 +354,40 @@ export default function Navbar() {
               placeholder="Buscar canal, filme ou série..."
               value={searchQuery}
               onChange={(e) => handleSearchChange(e.target.value)}
+              onInput={(e) => {
+                const val = (e.currentTarget as HTMLInputElement).value;
+                if (val !== searchQuery) {
+                  handleSearchChange(val, false);
+                }
+              }}
+              onCompositionEnd={(e) => {
+                handleSearchChange((e.currentTarget as HTMLInputElement).value, true);
+              }}
               onPaste={(e) => {
                 const pasted = e.clipboardData?.getData('text') || '';
-                if (!pasted) return;
-                e.preventDefault();
-                const input = e.currentTarget;
-                const start = input.selectionStart ?? searchQuery.length;
-                const end = input.selectionEnd ?? searchQuery.length;
-                const nextValue =
-                  searchQuery.slice(0, start) + pasted + searchQuery.slice(end);
-                handleSearchChange(nextValue, true);
+                if (pasted) {
+                  e.preventDefault();
+                  const input = e.currentTarget;
+                  const start = input.selectionStart ?? searchQuery.length;
+                  const end = input.selectionEnd ?? searchQuery.length;
+                  const nextValue =
+                    searchQuery.slice(0, start) + pasted + searchQuery.slice(end);
+                  handleSearchChange(nextValue, true);
+                } else {
+                  // Fallback para área de transferência nativa (Android/Gboard/WebView) onde clipboardData pode vir vazio
+                  setTimeout(() => syncFromInputDom(true), 0);
+                  setTimeout(() => syncFromInputDom(true), 60);
+                }
+              }}
+              onDrop={() => {
+                setTimeout(() => syncFromInputDom(true), 0);
               }}
               onFocus={() => {
                 ensureSearchDataLoaded();
-                if (searchQuery.trim()) setIsSearchOpen(true);
+                const currentVal = searchInputRef.current?.value || searchQuery;
+                if (currentVal.trim()) {
+                  handleSearchChange(currentVal, true);
+                }
               }}
               onMouseEnter={() => {
                 ensureSearchDataLoaded();
