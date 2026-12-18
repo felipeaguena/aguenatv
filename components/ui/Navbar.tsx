@@ -285,33 +285,35 @@ export default function Navbar() {
 
   handleSearchChangeRef.current = handleSearchChange;
 
-  const handleSelectSearchResult = (item: BaseStreamItem) => {
-    isSearchOpenRef.current = false;
-    setIsSearchOpen(false);
+  const resetSearchState = () => {
+    if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
+    searchIdRef.current += 1;
     searchQueryRef.current = '';
+    isSearchOpenRef.current = false;
     setSearchQuery('');
-    if (searchInputRef.current) searchInputRef.current.value = '';
+    setSearchResults([]);
+    setIsSearchOpen(false);
+    setIsSearching(false);
+    setIsSearchFocused(false);
+    if (searchInputRef.current) {
+      searchInputRef.current.value = '';
+      searchInputRef.current.blur();
+    }
+  };
+
+  const handleSelectSearchResult = (item: BaseStreamItem) => {
+    resetSearchState();
     router.push(getInfoUrl(item.stream_type, item.stream_id));
   };
 
   const handleClearSearch = () => {
-    searchQueryRef.current = '';
-    setSearchQuery('');
-    if (searchInputRef.current) searchInputRef.current.value = '';
-    setSearchResults([]);
-    isSearchOpenRef.current = false;
-    setIsSearchOpen(false);
-    setIsSearching(false);
-    if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
-    searchInputRef.current?.focus();
+    resetSearchState();
   };
 
   const handleSearchAll = () => {
     const effectiveQuery = (searchInputRef.current?.value || searchQueryRef.current || searchQuery).trim();
     if (!effectiveQuery) return;
-    isSearchOpenRef.current = false;
-    setIsSearchOpen(false);
-    searchInputRef.current?.blur();
+    resetSearchState();
     router.push(`/search?q=${encodeURIComponent(effectiveQuery)}`);
   };
 
@@ -358,7 +360,7 @@ export default function Navbar() {
 
   return (
     <header className="sticky top-0 w-full glass-nav z-[9999]">
-      <div className="w-full px-3 sm:px-4 lg:px-4 h-16 lg:h-12 flex items-center justify-between gap-2 sm:gap-4">
+      <div className="w-full px-3 sm:px-4 lg:px-4 h-12 flex items-center justify-between gap-2 sm:gap-4">
         {/* Lado Esquerdo: Hamburger Mobile + Logo + Links alinhados com o Logo (Desktop) */}
         <div className="flex items-center gap-1.5 sm:gap-5 shrink-0">
           <button
@@ -454,7 +456,7 @@ export default function Navbar() {
               onMouseEnter={() => {
                 ensureSearchDataLoaded();
               }}
-              className={`w-full bg-[#13141b]/90 border border-white/10 hover:border-violet-500/40 focus:border-violet-500 text-xs text-white rounded-xl pl-9 py-2 lg:py-1.5 focus:outline-none transition-all placeholder:text-neutral-500 ${
+              className={`w-full bg-[#13141b]/90 border border-white/10 hover:border-violet-500/40 focus:border-violet-500 text-xs text-white rounded-xl pl-9 py-1.5 focus:outline-none transition-all placeholder:text-neutral-500 ${
                 searchQuery.length > 0 ? 'pr-[4.25rem]' : 'pr-3 sm:pr-14'
               }`}
             />
@@ -489,7 +491,7 @@ export default function Navbar() {
 
           {/* Dropdown com as 5 referências mais próximas e botão Pesquisar Todos */}
           {isSearchOpen && searchQuery.trim().length > 0 && (
-            <div className="fixed sm:absolute inset-x-2 sm:inset-x-auto top-16 sm:top-full mt-2 sm:w-full bg-[#13141b]/98 border border-white/10 rounded-2xl shadow-2xl overflow-hidden z-[10000] animate-in fade-in duration-150 backdrop-blur-2xl max-w-[calc(100vw-16px)] sm:max-w-none">
+            <div className="fixed sm:absolute inset-x-2 sm:inset-x-auto top-12 sm:top-full mt-2 sm:w-full bg-[#13141b]/98 border border-white/10 rounded-2xl shadow-2xl overflow-hidden z-[10000] animate-in fade-in duration-150 backdrop-blur-2xl max-w-[calc(100vw-16px)] sm:max-w-none">
               <div className="px-3.5 py-2 text-[10px] font-bold text-neutral-400 border-b border-white/5 uppercase tracking-wider flex justify-between items-center">
                 <span>5 Referências Mais Próximas</span>
                 {isSearching ? (
@@ -577,7 +579,7 @@ export default function Navbar() {
                 setIsMobileMenuOpen(true);
               }
             }}
-            className="md:hidden shrink-0 w-8 h-8 rounded-full overflow-hidden bg-gradient-to-tr from-violet-600 to-indigo-500 border-2 border-violet-400/60 flex items-center justify-center text-white font-extrabold text-[11px] shadow-md shadow-violet-600/30 active:scale-95 transition cursor-pointer select-none"
+            className="md:hidden shrink-0 w-8 h-8 rounded-full overflow-hidden bg-gradient-to-tr from-violet-600 to-indigo-500 border border-white/25 shadow-[0_0_8px_rgba(255,255,255,0.22)] flex items-center justify-center text-white font-extrabold text-[11px] active:scale-95 transition cursor-pointer select-none"
           >
             {currentUser?.avatarUrl ? (
               <img

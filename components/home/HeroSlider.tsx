@@ -16,7 +16,10 @@ export default function HeroSlider({ items, onSyncClick }: HeroSliderProps) {
   const [currentIndex, setCurrentIndex] = useState(0);
   const [isPaused, setIsPaused] = useState(false);
   const [metadataMap, setMetadataMap] = useState<Record<string, EnrichedMetadata>>({});
+  const [dragOffsetX, setDragOffsetX] = useState(0);
   const timerRef = useRef<NodeJS.Timeout | null>(null);
+  const touchStartRef = useRef<{ x: number; y: number } | null>(null);
+  const isHorizontalSwipeRef = useRef(false);
 
   const total = items.length;
   const currentItem = items[currentIndex];
@@ -32,6 +35,65 @@ export default function HeroSlider({ items, onSyncClick }: HeroSliderProps) {
     if (total === 0) return;
     setCurrentIndex((prev) => (prev - 1 + total) % total);
   }, [total]);
+
+  // Suporte a arrastar com o dedo (Swipe horizontal no Mobile e APK)
+  const handleTouchStart = useCallback(
+    (e: React.TouchEvent<HTMLElement>) => {
+      if (total <= 1 || e.touches.length !== 1) return;
+      touchStartRef.current = {
+        x: e.touches[0].clientX,
+        y: e.touches[0].clientY,
+      };
+      isHorizontalSwipeRef.current = false;
+      setIsPaused(true);
+    },
+    [total]
+  );
+
+  const handleTouchMove = useCallback((e: React.TouchEvent<HTMLElement>) => {
+    if (!touchStartRef.current || e.touches.length !== 1) return;
+    const dx = e.touches[0].clientX - touchStartRef.current.x;
+    const dy = e.touches[0].clientY - touchStartRef.current.y;
+
+    // Só ativa o gesto horizontal se o movimento lateral dominar o vertical (preserva scroll da página)
+    if (!isHorizontalSwipeRef.current && Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy)) {
+      isHorizontalSwipeRef.current = true;
+    }
+
+    if (isHorizontalSwipeRef.current) {
+      setDragOffsetX(Math.max(-80, Math.min(80, dx * 0.35)));
+    }
+  }, []);
+
+  const handleTouchEnd = useCallback(
+    (e: React.TouchEvent<HTMLElement>) => {
+      if (!touchStartRef.current) return;
+      const touch = e.changedTouches[0];
+      const dx = touch ? touch.clientX - touchStartRef.current.x : 0;
+      const dy = touch ? touch.clientY - touchStartRef.current.y : 0;
+
+      if (Math.abs(dx) >= 45 && Math.abs(dx) > Math.abs(dy)) {
+        if (dx < 0) {
+          nextSlide();
+        } else {
+          prevSlide();
+        }
+      }
+
+      touchStartRef.current = null;
+      isHorizontalSwipeRef.current = false;
+      setDragOffsetX(0);
+      setIsPaused(false);
+    },
+    [nextSlide, prevSlide]
+  );
+
+  const handleTouchCancel = useCallback(() => {
+    touchStartRef.current = null;
+    isHorizontalSwipeRef.current = false;
+    setDragOffsetX(0);
+    setIsPaused(false);
+  }, []);
 
   // Auto-avanço a cada 6 segundos
   useEffect(() => {
@@ -118,12 +180,19 @@ export default function HeroSlider({ items, onSyncClick }: HeroSliderProps) {
 
   return (
     <section
-      className="relative w-full h-[70vh] min-h-[480px] max-h-[660px] overflow-hidden bg-neutral-950 flex items-end select-none"
+      className="relative w-full h-[70vh] min-h-[480px] max-h-[660px] overflow-hidden bg-neutral-950 flex items-end select-none touch-pan-y"
       onMouseEnter={() => setIsPaused(true)}
       onMouseLeave={() => setIsPaused(false)}
+      onTouchStart={handleTouchStart}
+      onTouchMove={handleTouchMove}
+      onTouchEnd={handleTouchEnd}
+      onTouchCancel={handleTouchCancel}
     >
       {/* Background Image com Cross-Fade Suave - Camadas Leves para Alta Visibilidade */}
-      <div className="absolute inset-0">
+      <div
+        className="absolute inset-0 transition-transform duration-200 ease-out"
+        style={dragOffsetX !== 0 ? { transform: `translateX(${dragOffsetX}px)` } : undefined}
+      >
         <img
           key={backdropImage}
           src={backdropImage}
@@ -213,13 +282,13 @@ export default function HeroSlider({ items, onSyncClick }: HeroSliderProps) {
         <button
           onClick={prevSlide}
           aria-label="Slide anterior"
-          className="p-2.5 sm:p-3 rounded-2xl bg-black/60 hover:bg-violet-600/80 border border-white/10 hover:border-violet-500/50 text-white transition-all backdrop-blur-md cursor-pointer hover:scale-105 active:scale-95 shadow-xl group"
+          className="p-2 text-white/80 hover:text-white transition-all cursor-pointer hover:scale-110 active:scale-95 drop-shadow-[0_2px_6px_rgba(0,0,0,0.85)] group"
         >
-          <ChevronLeft className="w-4 h-4 sm:w-5 sm:h-5 group-hover:-translate-x-0.5 transition-transform" />
+          <ChevronLeft className="w-5 h-5 sm:w-6 sm:h-6 group-hover:-translate-x-0.5 transition-transform" />
         </button>
 
         {/* Indicador de Slide Numérico (Ex: 01 / 10) */}
-        <div className="flex items-center gap-1.5 bg-black/60 backdrop-blur-md px-3.5 py-2 sm:py-2.5 rounded-2xl border border-white/10 text-xs shadow-xl">
+        <div className="flex items-center gap-1.5 bg-black/50 backdrop-blur-md px-3 py-1.5 sm:py-2 rounded-2xl border border-white/10 text-xs shadow-xl">
           <span className="font-mono font-black text-white text-xs sm:text-sm">
             {String(currentIndex + 1).padStart(2, '0')}
           </span>
@@ -233,9 +302,9 @@ export default function HeroSlider({ items, onSyncClick }: HeroSliderProps) {
         <button
           onClick={nextSlide}
           aria-label="Próximo slide"
-          className="p-2.5 sm:p-3 rounded-2xl bg-black/60 hover:bg-violet-600/80 border border-white/10 hover:border-violet-500/50 text-white transition-all backdrop-blur-md cursor-pointer hover:scale-105 active:scale-95 shadow-xl group"
+          className="p-2 text-white/80 hover:text-white transition-all cursor-pointer hover:scale-110 active:scale-95 drop-shadow-[0_2px_6px_rgba(0,0,0,0.85)] group"
         >
-          <ChevronRight className="w-4 h-4 sm:w-5 sm:h-5 group-hover:translate-x-0.5 transition-transform" />
+          <ChevronRight className="w-5 h-5 sm:w-6 sm:h-6 group-hover:translate-x-0.5 transition-transform" />
         </button>
       </div>
     </section>

@@ -47,6 +47,7 @@ import { buildSortedSeasonList, getDefaultSeason, getEpisodesForSeason, formatEp
 import { useFavorites } from '@/hooks/useFavorites';
 import { useWatched } from '@/hooks/useWatched';
 import { cleanCategoryName } from '@/lib/stream-utils';
+import { getSmartRelatedStreams } from '@/lib/related-recommendations';
 import {
   downloadVideoForOffline,
   deleteOfflineDownload,
@@ -190,35 +191,18 @@ export default function InfoView({ type, id }: InfoViewProps) {
           }
           setItem(found as unknown as BaseStreamItem);
 
-          if (found.category_id) {
-            let sameCategory = await localDB.streams
-              .where('category_id')
-              .equals(found.category_id)
-              .filter((s) => s.stream_id !== id && s.stream_type === currentFound.stream_type)
-              .limit(12)
-              .toArray();
+          const sameTypeCandidates = (await localDB.streams
+            .where('stream_type')
+            .equals(found.stream_type)
+            .toArray()) as unknown as BaseStreamItem[];
 
-            // Se a categoria tiver menos de 12 itens, complementa com itens do mesmo tipo
-            if (sameCategory.length < 12) {
-              const more = await localDB.streams
-                .where('stream_type')
-                .equals(found.stream_type)
-                .filter((s) => s.stream_id !== id && !sameCategory.some((item) => item.stream_id === s.stream_id))
-                .limit(12 - sameCategory.length)
-                .toArray();
-              sameCategory = [...sameCategory, ...more];
-            }
-
-            if (isMounted) setRelated(sameCategory as unknown as BaseStreamItem[]);
-          } else {
-            const sameType = await localDB.streams
-              .where('stream_type')
-              .equals(found.stream_type)
-              .filter((s) => s.stream_id !== id)
-              .limit(12)
-              .toArray();
-            if (isMounted) setRelated(sameType as unknown as BaseStreamItem[]);
-          }
+          const smartRelated = getSmartRelatedStreams(
+            found as unknown as BaseStreamItem,
+            sameTypeCandidates,
+            [],
+            12
+          );
+          if (isMounted) setRelated(smartRelated);
 
           // Se for série, busca temporadas e episódios
           if (found.stream_type === 'series' && savedCfg) {
@@ -369,6 +353,30 @@ export default function InfoView({ type, id }: InfoViewProps) {
       isMounted = false;
     };
   }, [item?.title, item?.name, item?.stream_type, type]);
+
+  // Refina os títulos relacionados assim que os gêneros oficiais (TMDb) são carregados
+  useEffect(() => {
+    if (!item || !localDB || !enrichedMetadata?.genres?.length) return;
+    let isMounted = true;
+    localDB.streams
+      .where('stream_type')
+      .equals(item.stream_type)
+      .toArray()
+      .then((candidates) => {
+        if (!isMounted) return;
+        const refined = getSmartRelatedStreams(
+          item,
+          candidates as unknown as BaseStreamItem[],
+          enrichedMetadata.genres || [],
+          12
+        );
+        if (refined.length > 0) setRelated(refined);
+      })
+      .catch(() => {});
+    return () => {
+      isMounted = false;
+    };
+  }, [item, enrichedMetadata?.genres]);
 
   // 3. Busca Metadados de Cada Episódio da Temporada Ativa (TMDb: Nome, Sinopse, Data e Thumb)
   useEffect(() => {
@@ -876,12 +884,12 @@ export default function InfoView({ type, id }: InfoViewProps) {
           <div className="absolute inset-0 bg-gradient-to-br from-violet-950/20 via-[#0b0c10] to-[#0b0c10]" />
         )}
 
-        {/* Botão Voltar integrado ao container principal (estilo WatchView) */}
+        {/* Botão Voltar alinhado à direita, sem bordas e sem background */}
         <div className="absolute top-6 inset-x-0 z-20 pointer-events-none">
-          <div className="max-w-7xl mx-auto px-4 sm:px-3 lg:px-2">
+          <div className="max-w-7xl mx-auto px-4 sm:px-3 lg:px-2 flex justify-end">
             <button
               onClick={handleBack}
-              className="pointer-events-auto p-2 sm:px-3 sm:py-2 rounded-xl bg-[#13141b]/80 hover:bg-[#1a1c26] text-neutral-300 hover:text-white border border-white/10 hover:border-violet-500/40 transition cursor-pointer backdrop-blur-md shadow-xl flex items-center gap-2 text-xs font-semibold"
+              className="pointer-events-auto p-1.5 text-neutral-300 hover:text-white transition cursor-pointer flex items-center gap-1.5 text-xs font-semibold drop-shadow-[0_2px_6px_rgba(0,0,0,0.85)]"
               title="Voltar ao catálogo"
             >
               <ArrowLeft className="w-4 h-4" />
